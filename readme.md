@@ -100,3 +100,4 @@ Downloaded comic images are stored in GCS as normalized object paths:
 - `<comic-name>/<hash>`
 
 Those same objects are used as the dedupe markers, so an existing object means the comic has already been processed.
+A comic whose Telegram send fails is not stored, so the next run tries it again.

@@ -24,7 +24,7 @@ let private getFileName (bytes: byte array) =
     DateTime.Now.ToString("yyyy.MM.dd") + extension
 
 let private getHash comicName (bytes: byte array) =
-    let image = Image.Load<Rgba32>(bytes)
+    use image = Image.Load<Rgba32>(bytes)
 
     let pixelBytes =
         Array.create<byte> (image.Width * image.Height * Unsafe.SizeOf<Rgba32>()) 0uy
@@ -81,9 +81,11 @@ let downloadImages (logger: ILogger) (storageContext: StorageContext.Context) =
                 | Ok _ -> logger.LogInformation("Telegram image send succeeded for {ComicName}", [| box comicName |])
                 | Error error -> logger.LogWarning(error, "Telegram image send returned an error for {ComicName}", [| box comicName |])
 
-                BlobClient.storeBinary comicName hash bytes storageContext |> ignore
-                logger.LogInformation("Stored {ComicName} bytes in object storage under hash {Hash}", [| box comicName; box hash |])
-                ()
+                // The stored object marks the comic as processed, so leave it out when the
+                // send failed and let the next run try again.
+                if Result.isOk telegramResult || Option.isNone telegramSettings then
+                    BlobClient.storeBinary comicName hash bytes storageContext |> ignore
+                    logger.LogInformation("Stored {ComicName} bytes in object storage under hash {Hash}", [| box comicName; box hash |])
         }
 
     let downloadComic comicName (downloadFunction: Task<byte array option * string option>) =
