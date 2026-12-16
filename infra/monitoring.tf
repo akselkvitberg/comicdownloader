@@ -2,8 +2,9 @@
 # monitoring.tf
 # -----------------------------------------------------------------------------
 # Emails an alert when a comic download fails. Two sources feed one policy:
-#   * ERROR logs from the service. Every per-comic failure is logged at ERROR by
-#     Download.downloadComic, as is any job that throws (Program.fs).
+#   * ERROR logs from the service. Download.fs logs a failing comic at WARNING
+#     until it has failed several runs in a row, then at ERROR. Failed Telegram
+#     and OneDrive sends, and any job that throws (Program.fs), log ERROR at once.
 #   * Cloud Scheduler attempts that fail (non-2xx, timeout, auth), which catch the
 #     job not running at all, where the app itself never gets to log anything.
 # Failures are also sent to Telegram by the app, but that path depends on the

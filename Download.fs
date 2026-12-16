@@ -40,6 +40,20 @@ let private formatDownloadError comicName (exn: exn) =
     else
         message
 
+// Sources such as SlackWyrm fail now and then and recover by the next run, so a
+// comic only alerts once it has failed this many runs in a row.
+let private failuresBeforeAlert = 3
+
+type FailureState = { Count: int }
+
+let private loadFailureCount comicName storageContext =
+    BlobClient.load<FailureState> "failures" comicName storageContext
+    |> Option.map _.Count
+    |> Option.defaultValue 0
+
+let private storeFailureCount comicName count storageContext =
+    BlobClient.store "failures" comicName { Count = count } storageContext |> ignore
+
 let downloadImages (logger: ILogger) (storageContext: StorageContext.Context) =
     let httpClient = new HttpClient()
     
@@ -88,6 +102,38 @@ let downloadImages (logger: ILogger) (storageContext: StorageContext.Context) =
                     logger.LogInformation("Stored {ComicName} bytes in object storage under hash {Hash}", [| box comicName; box hash |])
         }
 
+    // An unreadable or unwritable count must not hide a failure, so it alerts at once.
+    let recordFailure comicName =
+        try
+            let count = loadFailureCount comicName storageContext + 1
+            storeFailureCount comicName count storageContext
+            count
+        with exn ->
+            logger.LogWarning(exn, "Could not update the failure count for {ComicName}", [| box comicName |])
+            failuresBeforeAlert
+
+    let clearFailures comicName =
+        try
+            if loadFailureCount comicName storageContext > 0 then
+                storeFailureCount comicName 0 storageContext
+        with exn ->
+            logger.LogWarning(exn, "Could not reset the failure count for {ComicName}", [| box comicName |])
+
+    let handleFailure comicName (exn: exn) =
+        task {
+            let count = recordFailure comicName
+
+            if count < failuresBeforeAlert then
+                logger.LogWarning(exn, "Could not download {ComicName}; failed run {FailureCount} in a row", [| box comicName; box count |])
+            else
+                logger.LogError(exn, "Could not download {ComicName}", comicName)
+
+                let! _ =
+                    Telegram.sendText logger telegramSettings (formatDownloadError comicName exn)
+
+                ()
+        }
+
     let downloadComic comicName (downloadFunction: Task<byte array option * string option>) =
         task {
             try
@@ -99,13 +145,10 @@ let downloadImages (logger: ILogger) (storageContext: StorageContext.Context) =
                     logger.LogWarning("Skipping {ComicName} because the source returned no image", [| box comicName |])
                 | Some bytes ->
                     do! processImage comicName bytes caption
+
+                clearFailures comicName
             with exn ->
-                logger.LogError(exn, "Could not download {ComicName}", comicName)
-
-                let! _ =
-                    Telegram.sendText logger telegramSettings (formatDownloadError comicName exn)
-
-                ()
+                do! handleFailure comicName exn
         }
 
     // Variant for sources that publish a single strip as multiple images (parts).
@@ -122,13 +165,10 @@ let downloadImages (logger: ILogger) (storageContext: StorageContext.Context) =
                 | images ->
                     for (bytes, caption) in images do
                         do! processImage comicName bytes caption
+
+                clearFailures comicName
             with exn ->
-                logger.LogError(exn, "Could not download {ComicName}", comicName)
-
-                let! _ =
-                    Telegram.sendText logger telegramSettings (formatDownloadError comicName exn)
-
-                ()
+                do! handleFailure comicName exn
         }
 
     task {

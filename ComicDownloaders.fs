@@ -10,7 +10,7 @@ open System.Text.RegularExpressions
 open System.Globalization
 open Microsoft.Extensions.Logging
 
-// Failures propagate to downloadComic, which logs them as errors and alerts.
+// Failures propagate to downloadComic, which logs them and alerts when they persist.
 // Swallowing them here previously hid broken sources for weeks.
 let downloadUrl (httpClient: HttpClient) (url: string) =
     task {
