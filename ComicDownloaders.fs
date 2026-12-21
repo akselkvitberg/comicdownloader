@@ -5,6 +5,8 @@ open System.Net.Http
 open System.Net
 open System.Net.Http.Json
 open System.Text.Json
+open System.Threading
+open System.Threading.Tasks
 open System.Xml.Linq
 open System.Text.RegularExpressions
 open System.Globalization
@@ -117,32 +119,88 @@ let extractSlackWyrmImageUrls (html: string) =
     |> Seq.distinct
     |> Seq.toList
 
-let downloadSlackWyrm (httpClient: HttpClient) =
+let private slackWyrmPageUrl = "https://joshuawright.net/"
+
+// Waits between attempts, so there is one more attempt than there are delays.
+let private slackWyrmRetryDelays = [ TimeSpan.FromSeconds 2.0; TimeSpan.FromSeconds 5.0 ]
+
+// Keeps three hung attempts well inside Cloud Scheduler's 180-second deadline.
+let private slackWyrmPageTimeout = TimeSpan.FromSeconds 20.0
+
+let private fetchSlackWyrmImageUrls (logger: ILogger) (httpClient: HttpClient) =
     task {
-        let pageUrl = "https://joshuawright.net/"
+        use request = new HttpRequestMessage(HttpMethod.Get, slackWyrmPageUrl)
 
-        use request = new HttpRequestMessage(HttpMethod.Get, pageUrl)
-        request.Headers.UserAgent.ParseAdd("Mozilla/5.0")
+        request.Headers.UserAgent.ParseAdd(
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36"
+        )
 
-        let! response = httpClient.SendAsync(request)
-        response.EnsureSuccessStatusCode() |> ignore
+        request.Headers.Accept.ParseAdd("text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8")
+        request.Headers.AcceptLanguage.ParseAdd("en-US,en;q=0.9")
 
-        let! html = response.Content.ReadAsStringAsync()
+        use timeout = new CancellationTokenSource(slackWyrmPageTimeout)
+        use! response = httpClient.SendAsync(request, timeout.Token)
+        let! html = response.Content.ReadAsStringAsync(timeout.Token)
 
-        match extractSlackWyrmImageUrls html with
-        | [] -> return raise (InvalidOperationException($"No Slack Wyrm image URL was found at {pageUrl}"))
-        | relativeUrls ->
-            let images = ResizeArray<byte array * string option>()
+        let imageUrls =
+            if response.IsSuccessStatusCode then extractSlackWyrmImageUrls html else []
 
-            for relativeUrl in relativeUrls do
-                let imageUrl = Uri(Uri(pageUrl), relativeUrl).AbsoluteUri
-                let! bytes = downloadUrl httpClient imageUrl
+        if List.isEmpty imageUrls then
+            // The site sometimes answers 200 with a page that has no strip, so log
+            // what it sent; the exception alone cannot explain the failure.
+            let title =
+                Regex.Match(html, "<title[^>]*>(.*?)</title", RegexOptions.IgnoreCase ||| RegexOptions.Singleline)
 
-                match bytes with
-                | Some bytes -> images.Add(bytes, None)
-                | None -> ()
+            logger.LogWarning(
+                "Slack Wyrm page had no strip. Status: {StatusCode}. Final URL: {FinalUrl}. Content type: {ContentType}. Length: {PageLength}. Title: {PageTitle}. Start: {PageStart}",
+                [| box (int response.StatusCode)
+                   box (string response.RequestMessage.RequestUri)
+                   box (string response.Content.Headers.ContentType)
+                   box html.Length
+                   box (title.Groups[1].Value.Trim())
+                   box (html.Substring(0, min 1000 html.Length)) |]
+            )
 
-            return List.ofSeq images
+            response.EnsureSuccessStatusCode() |> ignore
+            raise (InvalidOperationException($"No Slack Wyrm image URL was found at {slackWyrmPageUrl}"))
+
+        return imageUrls
+    }
+
+let downloadSlackWyrm (logger: ILogger) (httpClient: HttpClient) =
+    let rec fetchWithRetry delays =
+        task {
+            let! result =
+                task {
+                    try
+                        let! imageUrls = fetchSlackWyrmImageUrls logger httpClient
+                        return Ok imageUrls
+                    with exn ->
+                        return Error exn
+                }
+
+            match result, delays with
+            | Ok imageUrls, _ -> return imageUrls
+            | Error exn, delay :: remaining ->
+                logger.LogWarning(exn, "Slack Wyrm page attempt failed; retrying in {Delay}", [| box delay |])
+                do! Task.Delay(delay: TimeSpan)
+                return! fetchWithRetry remaining
+            | Error exn, [] -> return raise exn
+        }
+
+    task {
+        let! relativeUrls = fetchWithRetry slackWyrmRetryDelays
+        let images = ResizeArray<byte array * string option>()
+
+        for relativeUrl in relativeUrls do
+            let imageUrl = Uri(Uri(slackWyrmPageUrl), relativeUrl).AbsoluteUri
+            let! bytes = downloadUrl httpClient imageUrl
+
+            match bytes with
+            | Some bytes -> images.Add(bytes, None)
+            | None -> ()
+
+        return List.ofSeq images
     }
 
 let downloadAbsurdgalleriet (httpClient: HttpClient) =
