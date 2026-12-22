@@ -41,18 +41,21 @@ let private formatDownloadError comicName (exn: exn) =
         message
 
 // Sources such as SlackWyrm fail now and then and recover by the next run, so a
-// comic only alerts once it has failed this many runs in a row.
+// comic only alerts once it has failed this many runs in a row. It then stays
+// quiet until it has recovered.
 let private failuresBeforeAlert = 3
 
-type FailureState = { Count: int }
+// Alerted is missing from state stored by older versions, which reads as false.
+type FailureState = { Count: int; Alerted: bool }
 
-let private loadFailureCount comicName storageContext =
+let private noFailures = { Count = 0; Alerted = false }
+
+let private loadFailures comicName storageContext =
     BlobClient.load<FailureState> "failures" comicName storageContext
-    |> Option.map _.Count
-    |> Option.defaultValue 0
+    |> Option.defaultValue noFailures
 
-let private storeFailureCount comicName count storageContext =
-    BlobClient.store "failures" comicName { Count = count } storageContext |> ignore
+let private storeFailures comicName (state: FailureState) storageContext =
+    BlobClient.store "failures" comicName state storageContext |> ignore
 
 let downloadImages (logger: ILogger) (storageContext: StorageContext.Context) =
     let httpClient = new HttpClient()
@@ -102,36 +105,46 @@ let downloadImages (logger: ILogger) (storageContext: StorageContext.Context) =
                     logger.LogInformation("Stored {ComicName} bytes in object storage under hash {Hash}", [| box comicName; box hash |])
         }
 
-    // An unreadable or unwritable count must not hide a failure, so it alerts at once.
+    // An unreadable or unwritable state must not hide a failure, so it alerts at once.
     let recordFailure comicName =
         try
-            let count = loadFailureCount comicName storageContext + 1
-            storeFailureCount comicName count storageContext
-            count
+            let previous = loadFailures comicName storageContext
+            let state = { previous with Count = previous.Count + 1 }
+            storeFailures comicName state storageContext
+            state
         with exn ->
-            logger.LogWarning(exn, "Could not update the failure count for {ComicName}", [| box comicName |])
-            failuresBeforeAlert
+            logger.LogWarning(exn, "Could not update the failure state for {ComicName}", [| box comicName |])
+            { Count = failuresBeforeAlert; Alerted = false }
+
+    let markAlerted comicName state =
+        try
+            storeFailures comicName { state with Alerted = true } storageContext
+        with exn ->
+            logger.LogWarning(exn, "Could not store that {ComicName} has alerted", [| box comicName |])
 
     let clearFailures comicName =
         try
-            if loadFailureCount comicName storageContext > 0 then
-                storeFailureCount comicName 0 storageContext
+            if loadFailures comicName storageContext <> noFailures then
+                storeFailures comicName noFailures storageContext
         with exn ->
-            logger.LogWarning(exn, "Could not reset the failure count for {ComicName}", [| box comicName |])
+            logger.LogWarning(exn, "Could not reset the failure state for {ComicName}", [| box comicName |])
 
     let handleFailure comicName (exn: exn) =
         task {
-            let count = recordFailure comicName
+            let state = recordFailure comicName
 
-            if count < failuresBeforeAlert then
-                logger.LogWarning(exn, "Could not download {ComicName}; failed run {FailureCount} in a row", [| box comicName; box count |])
+            // ERROR logs trigger the alert email, so only the alerting run logs one.
+            if state.Count < failuresBeforeAlert || state.Alerted then
+                logger.LogWarning(exn, "Could not download {ComicName}; failed run {FailureCount} in a row", [| box comicName; box state.Count |])
             else
                 logger.LogError(exn, "Could not download {ComicName}", comicName)
 
-                let! _ =
+                let! telegramResult =
                     Telegram.sendText logger telegramSettings (formatDownloadError comicName exn)
 
-                ()
+                // If the message was not delivered, let the next failed run alert again.
+                if Result.isOk telegramResult || Option.isNone telegramSettings then
+                    markAlerted comicName state
         }
 
     let downloadComic comicName (downloadFunction: Task<byte array option * string option>) =
@@ -184,7 +197,7 @@ let downloadImages (logger: ILogger) (storageContext: StorageContext.Context) =
 
         do! downloadComic "The Far Side" (downloadFromSourceBucket storageContext "farside")
 
-        do! downloadComicMulti "SlackWyrm" (downloadSlackWyrm httpClient)
+        do! downloadComicMulti "SlackWyrm" (downloadSlackWyrm logger httpClient)
 
         do! downloadComic "Absurdgalleriet" (downloadAbsurdgalleriet httpClient)
 

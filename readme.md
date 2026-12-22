@@ -102,5 +102,5 @@ Downloaded comic images are stored in GCS as normalized object paths:
 Those same objects are used as the dedupe markers, so an existing object means the comic has already been processed.
 A comic whose Telegram send fails is not stored, so the next run tries it again.
 
-`failures/<comic-name>` holds the number of runs in a row in which a comic failed to download.
-The alert email and Telegram message are sent from the third failed run, and a successful run resets the count.
+`failures/<comic-name>` holds the number of runs in a row in which a comic failed to download, and whether it has alerted.
+The alert email and Telegram message are sent once, on the third failed run in a row. A successful run resets this.

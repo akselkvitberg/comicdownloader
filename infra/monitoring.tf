@@ -3,7 +3,8 @@
 # -----------------------------------------------------------------------------
 # Emails an alert when a comic download fails. Two sources feed one policy:
 #   * ERROR logs from the service. Download.fs logs a failing comic at WARNING
-#     until it has failed several runs in a row, then at ERROR. Failed Telegram
+#     until it has failed several runs in a row, then at ERROR once per outage
+#     (again only if the Telegram alert was not delivered). Failed Telegram
 #     and OneDrive sends, and any job that throws (Program.fs), log ERROR at once.
 #   * Cloud Scheduler attempts that fail (non-2xx, timeout, auth), which catch the
 #     job not running at all, where the app itself never gets to log anything.
@@ -59,8 +60,8 @@ resource "google_monitoring_alert_policy" "download_failures" {
   }
 
   alert_strategy {
-    # The download job runs every 5 hours, so a broken source errors on every
-    # run. One email per hour at most keeps a multi-comic outage to one mail.
+    # Several comics can start alerting in the same run. One email per hour at
+    # most keeps a multi-comic outage to one mail.
     notification_rate_limit {
       period = "3600s"
     }
