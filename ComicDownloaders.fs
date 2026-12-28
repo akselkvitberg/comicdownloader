@@ -286,6 +286,75 @@ let downloadComicsKingdom (httpClient: HttpClient) (comic: string) =
             return None, None
     }
 
+let private beetleMosesHandle = "beetlemoses.bsky.social"
+
+// Finds the newest comic in a listRecords response (newest first) and returns the
+// image CIDs and the post text. The account also posts photos and book promotion;
+// comics are recognised by alt text such as "Three panel comic. Panel 1: ...".
+let findBeetleMosesComic (json: string) =
+    use document = JsonDocument.Parse(json)
+
+    let tryProperty (name: string) (element: JsonElement) =
+        match element.TryGetProperty(name) with
+        | true, value -> Some value
+        | _ -> None
+
+    let isComic (image: JsonElement) =
+        match tryProperty "alt" image with
+        | Some alt -> (string alt).Contains("panel comic", StringComparison.OrdinalIgnoreCase)
+        | None -> false
+
+    document.RootElement.GetProperty("records").EnumerateArray()
+    |> Seq.tryPick (fun record ->
+        let post = record.GetProperty("value")
+
+        let images =
+            tryProperty "embed" post
+            |> Option.bind (tryProperty "images")
+            |> Option.map (fun images -> List.ofSeq (images.EnumerateArray()))
+            |> Option.defaultValue []
+
+        if Option.isNone (tryProperty "reply" post) && List.exists isComic images then
+            let cids =
+                images
+                |> List.map (fun image ->
+                    image.GetProperty("image").GetProperty("ref").GetProperty("$link").GetString())
+
+            let did = record.GetProperty("uri").GetString().Split('/')[2]
+
+            let text =
+                tryProperty "text" post
+                |> Option.map string
+                |> Option.filter (String.IsNullOrWhiteSpace >> not)
+
+            Some(did, cids, text)
+        else
+            None)
+
+// Reads the account's own records, because the public author feed is full of reposts.
+let downloadBeetleMoses (httpClient: HttpClient) =
+    task {
+        let url =
+            $"https://bsky.social/xrpc/com.atproto.repo.listRecords?repo={beetleMosesHandle}&collection=app.bsky.feed.post&limit=100"
+
+        let! json = httpClient.GetStringAsync(url)
+
+        match findBeetleMosesComic json with
+        | None -> return raise (InvalidOperationException($"No Beetle Moses comic was found among the latest posts at {url}"))
+        | Some(did, cids, text) ->
+            let images = ResizeArray<byte array * string option>()
+
+            for cid in cids do
+                let! bytes = downloadUrl httpClient $"https://cdn.bsky.app/img/feed_fullsize/plain/{did}/{cid}@jpeg"
+
+                // The post text belongs to the whole post, so only the first image carries it.
+                match bytes with
+                | Some bytes -> images.Add(bytes, (if images.Count = 0 then text else None))
+                | None -> ()
+
+            return List.ofSeq images
+    }
+
 // Pre-scheduled strips live in the private source bucket as {prefix}_{yyyyMMdd}_{part},
 // two per day: part 1 before noon, part 2 after.
 let downloadFromSourceBucket (storageContext: StorageContext.Context) (prefix: string) =
