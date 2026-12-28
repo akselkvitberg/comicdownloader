@@ -203,6 +203,8 @@ let downloadImages (logger: ILogger) (storageContext: StorageContext.Context) =
 
         do! downloadComic "Bizarro" (downloadComicsKingdom httpClient "bizarro")
 
+        do! downloadComicMulti "Beetle Moses" (downloadBeetleMoses httpClient)
+
         do! downloadComic "Swords" (downloadRss httpClient "https://swordscomic.com/comic/feed/")
         
         logger.LogInformation("Comic download batch completed")
