@@ -20,3 +20,11 @@ resource "google_firestore_database" "default" {
     google_project_iam_member.deployer,
   ]
 }
+
+# The first deploy created the database but failed before recording it in the state,
+# so it is adopted here. Has no effect once it is in the state, but would fail in a
+# new project, where the database does not exist yet: remove it there.
+import {
+  to = google_firestore_database.default
+  id = "projects/${var.project_id}/databases/(default)"
+}

@@ -1,0 +1,83 @@
+:root {
+  color-scheme: light dark;
+  --page: light-dark(#f3f1ec, #17181a);
+  --panel: light-dark(#fff, #212327);
+  --ink: light-dark(#1c1b19, #ebe9e4);
+  --quiet: light-dark(#66625a, #a5a29b);
+  --line: light-dark(#d9d5cb, #373a40);
+  --accent: light-dark(#a3310f, #ffb38a);
+}
+
+* { box-sizing: border-box; }
+
+body {
+  margin: 0;
+  background: var(--page);
+  color: var(--ink);
+  font: 1rem/1.5 system-ui, sans-serif;
+}
+
+a { color: inherit; }
+a:hover { color: var(--accent); }
+:focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
+
+.top {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: .5rem 1rem;
+  padding: .6rem max(1rem, calc((100% - 60rem) / 2));
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.home { font-size: 1.2rem; font-weight: 700; text-decoration: none; }
+
+form { display: flex; flex: 1 1 18rem; gap: .5rem; min-width: 0; }
+
+input, select, button {
+  min-height: 2.75rem;
+  padding: 0 .75rem;
+  border: 1px solid var(--line);
+  border-radius: .4rem;
+  background: var(--page);
+  color: inherit;
+  font: inherit;
+}
+
+input { flex: 1 1 8rem; min-width: 0; }
+select { flex: 0 1 11rem; min-width: 0; }
+
+nav { display: flex; gap: 1.25rem; margin-left: auto; }
+nav > * { padding: .5rem 0; }
+nav span { color: var(--quiet); opacity: .5; }
+
+main { max-width: 60rem; margin: 0 auto; padding: 1rem; }
+
+article {
+  margin-bottom: 1.5rem;
+  padding: 1rem;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: .5rem;
+}
+
+article header { display: flex; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 0 1rem; margin-bottom: .75rem; }
+h1, h2 { margin: 0; font-size: 1.1rem; }
+h1 a, h2 a, .date { text-decoration: none; }
+.date, .count { color: var(--quiet); }
+.date { font-size: .9rem; }
+.count { margin: 0 0 1rem; }
+
+/* Comics are drawn for white paper, so they keep it in the dark theme too. */
+.images { display: grid; gap: .5rem; justify-items: center; }
+.images img { display: block; max-width: 100%; height: auto; min-height: 8rem; background: #fff; }
+
+.caption { max-width: 45rem; margin: .75rem auto 0; }
+.text { white-space: pre-line; }
+summary { margin-top: .75rem; color: var(--quiet); cursor: pointer; }
+
+.more { display: block; padding: 1rem; text-align: center; }

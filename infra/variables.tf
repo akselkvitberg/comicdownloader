@@ -110,6 +110,25 @@ variable "alert_email" {
   default     = ""
 }
 
+# Empty string sentinel: when blank, the viewer is not deployed (see viewer.tf).
+variable "viewer_email" {
+  type        = string
+  description = "Google account allowed to open the web viewer. Empty string disables the viewer."
+  default     = ""
+}
+
+variable "viewer_image" {
+  type        = string
+  description = "Fully-qualified container image of the web viewer, ideally pinned by digest. Supplied by CI."
+  default     = ""
+}
+
+variable "viewer_service_name" {
+  type        = string
+  description = "Cloud Run service name of the web viewer."
+  default     = "comicviewer"
+}
+
 variable "github_repository" {
   type        = string
   description = "GitHub repository in 'owner/repo' form, allowed to authenticate via Workload Identity Federation."

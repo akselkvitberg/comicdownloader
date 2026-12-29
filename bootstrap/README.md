@@ -97,6 +97,27 @@ terraform output -raw deployer_service_account      # -> DEPLOYER_SA
 | `TF_STATE_BUCKET` | your state bucket name                     |
 | `APP_BUCKET_NAME` | your app bucket name                       |
 
+## 9. Turn on the web viewer (optional)
+
+The viewer is deployed once the repository variable `VIEWER_EMAIL` holds the Google
+account that may open it. Set it and run the deploy workflow:
+
+```powershell
+gh variable set VIEWER_EMAIL --body "you@example.com"
+gh workflow run deploy.yml
+```
+
+Until an OAuth client exists, the login page shows an error. Google does not allow
+creating one from Terraform in a project without an organization, so do it once in the
+console, after the deploy:
+
+1. Open the `comicviewer` service in Cloud Run and go to the **Security** tab.
+2. Under Identity-Aware Proxy, choose **Edit policy**, then **Configure in IAP**.
+3. Choose **Configure consent screen** and select the audience **External**.
+4. Choose **Auto generate credentials**, then **Save**.
+
+The address of the viewer is in `terraform output viewer_url`.
+
 ## Done
 
 Push to `master` and the workflow builds the image, pins it by digest, and runs

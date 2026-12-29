@@ -19,12 +19,26 @@ terraform {
       # could introduce breaking changes. Keeps `terraform init` reproducible.
       version = "~> 6.0"
     }
+    # Only for the settings of the viewer that the main provider lacks (viewer.tf).
+    google-beta = {
+      source  = "hashicorp/google-beta"
+      version = "~> 6.0"
+    }
+    time = {
+      source  = "hashicorp/time"
+      version = "~> 0.13"
+    }
   }
 }
 
 # Default provider configuration. Every google_* resource that doesn't set its
 # own project/region inherits these values, so they only need to be defined once.
 provider "google" {
+  project = var.project_id
+  region  = var.region
+}
+
+provider "google-beta" {
   project = var.project_id
   region  = var.region
 }
