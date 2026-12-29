@@ -54,11 +54,32 @@ let private layout pageTitle content =
         body [] content
     ]
 
+// The links to every part of the site, with the current one marked.
+let private siteLinks current =
+    nav [ _class "site"; attr "aria-label" "Comics" ] [
+        for path, label in ("/", "Comics") :: ("/calendar", "Calendar") :: [ for series in Archive.series -> $"/archive/{series.Key}", series.Name ] do
+            a [ _href path; if path = current then attr "aria-current" "page" ] [ str label ]
+    ]
+
+let private pagerLink label target =
+    match target with
+    | Some target -> a [ _href target ] [ str label ]
+    | None -> span [] [ str label ]
+
+// The text in an image on one line, for those who cannot see it.
+let private describe name (text: string) =
+    match String.concat " " (text.Split([| '\n'; ' ' |], StringSplitOptions.RemoveEmptyEntries)) with
+    | "" -> $"{name} strip"
+    | text -> $"{name}: {text}"
+
+let private textDetails text =
+    if String.IsNullOrWhiteSpace text then
+        []
+    else
+        [ details [] [ summary [] [ str "Text in this comic" ]; p [ _class "text" ] [ str text ] ] ]
+
 let private images (strip: Strip) =
-    let description =
-        match (String.concat " " (strip.Text.Split([| '\n'; ' ' |], StringSplitOptions.RemoveEmptyEntries))) with
-        | "" -> $"{strip.Comic} strip"
-        | text -> $"{strip.Comic}: {text}"
+    let description = describe strip.Comic strip.Text
 
     strip.Images
     |> List.mapi (fun index image ->
@@ -80,8 +101,17 @@ let private card (strip: Strip) =
 
 let private pageSize = 15
 
-// One page of strips, ending in a link that htmx replaces with the next page when it
-// comes into view. Without scripts it works as a plain link.
+// Replaced by htmx with the next page when it comes into view. Without scripts it works
+// as a plain link.
+let private moreLink next label =
+    a [
+        _class "more"
+        _href next
+        attr "hx-get" next
+        attr "hx-trigger" "intersect once, click"
+        attr "hx-swap" "outerHTML"
+    ] [ str label ]
+
 let private strips filter page (found: Strip list) =
     let rest = found |> List.skip (min found.Length ((page - 1) * pageSize))
 
@@ -89,15 +119,7 @@ let private strips filter page (found: Strip list) =
         yield! rest |> List.truncate pageSize |> List.map card
 
         if rest.Length > pageSize then
-            let next = feedUrl filter (page + 1)
-
-            a [
-                _class "more"
-                _href next
-                attr "hx-get" next
-                attr "hx-trigger" "intersect once, click"
-                attr "hx-swap" "outerHTML"
-            ] [ str "Older comics" ]
+            moreLink (feedUrl filter (page + 1)) "Older comics"
     ]
 
 let private isShown filter (strip: Strip) =
@@ -151,7 +173,7 @@ let private searchButton label = noscript [] [ button [] [ str label ] ]
 let feed (catalog: Catalog) filter page matching =
     layout "Comics" [
         header [ _class "top" ] [
-            a [ _class "home"; _href "/" ] [ str "Comics" ]
+            siteLinks "/"
             form [
                 _action "/"
                 attr "role" "search"
@@ -186,21 +208,18 @@ let feed (catalog: Catalog) filter page matching =
                 ]
                 searchButton "Search"
             ]
-            a [ _href "/calendar" ] [ str "Calendar" ]
         ]
         main [ _id "results" ] (results filter page matching)
     ]
 
 let strip (item: Strip) (older: Strip option) (newer: Strip option) =
     let link label (target: Strip option) =
-        match target with
-        | Some target -> a [ _href $"/strip/{target.Id}" ] [ str label ]
-        | None -> span [] [ str label ]
+        target |> Option.map (fun target -> $"/strip/{target.Id}") |> pagerLink label
 
     layout $"{item.Comic}, {formatDate item.Day}" [
         header [ _class "top" ] [
-            a [ _class "home"; _href "/" ] [ str "Comics" ]
-            nav [ attr "aria-label" item.Comic ] [ link "← Older" older; link "Newer →" newer ]
+            siteLinks ""
+            nav [ _class "pager"; attr "aria-label" item.Comic ] [ link "← Older" older; link "Newer →" newer ]
         ]
         main [] [
             article [ _class "single" ] [
@@ -210,8 +229,7 @@ let strip (item: Strip) (older: Strip option) (newer: Strip option) =
                 ]
                 div [ _class "images" ] (images item)
                 yield! captions item
-                if not (String.IsNullOrWhiteSpace item.Text) then
-                    details [] [ summary [] [ str "Text in this comic" ]; p [ _class "text" ] [ str item.Text ] ]
+                yield! textDetails item.Text
             ]
         ]
     ]
@@ -227,9 +245,7 @@ let calendar (catalog: Catalog) comic (month: DateOnly) (strips: Strip list) =
     let counts = strips |> List.countBy (fun strip -> strip.Day) |> Map.ofList
 
     let monthLink label target =
-        match target with
-        | Some target -> a [ _href (calendarUrl comic target) ] [ str label ]
-        | None -> span [] [ str label ]
+        target |> Option.map (calendarUrl comic) |> pagerLink label
 
     let cell day =
         match day with
@@ -250,8 +266,8 @@ let calendar (catalog: Catalog) comic (month: DateOnly) (strips: Strip list) =
 
     layout $"{formatMonthName month}, calendar" [
         header [ _class "top" ] [
-            a [ _class "home"; _href "/" ] [ str "Comics" ]
-            nav [ attr "aria-label" "Month" ] [ monthLink "← Older" older; monthLink "Newer →" newer ]
+            siteLinks "/calendar"
+            nav [ _class "pager"; attr "aria-label" "Month" ] [ monthLink "← Older" older; monthLink "Newer →" newer ]
         ]
         main [] [
             section [ _id "calendar" ] [
@@ -284,8 +300,112 @@ let calendar (catalog: Catalog) comic (month: DateOnly) (strips: Strip list) =
         ]
     ]
 
+let private archiveUrl (series: Archive.Series) query from =
+    url $"/archive/{series.Key}" [ "q", query; "from", (if from > 1 then string from else "") ]
+
+let private archiveImage (series: Archive.Series) (item: Archive.Item) =
+    img [ _src $"/archive-image/{item.ObjectName}"; _alt (describe series.Name item.Text); attr "loading" "lazy" ]
+
+// One page of an archive in reading order, starting at a number.
+let archivePage (series: Archive.Series) query from (found: Archive.Item list) =
+    let rest = found |> List.skipWhile (fun item -> item.Number < from)
+
+    [
+        for item in List.truncate pageSize rest do
+            article [] [
+                header [] [ a [ _class "date"; _href $"/archive/{series.Key}/{item.Number}" ] [ str $"No. {item.Number}" ] ]
+                a [ _class "images"; _href $"/archive/{series.Key}/{item.Number}" ] [ archiveImage series item ]
+            ]
+
+        match List.tryItem pageSize rest with
+        | Some next -> moreLink (archiveUrl series query next.Number) "More"
+        | None -> ()
+    ]
+
+let archiveResults (series: Archive.Series) query from (found: Archive.Item list) =
+    [
+        if query <> "" then
+            let shown = found |> List.filter (fun item -> item.Number >= from) |> List.length
+            let count = if shown = 1 then "1 strip" else $"{shown} strips"
+            let start = if from > 1 then $" from no. {from}" else ""
+            p [ _class "count"; attr "role" "status" ] [ str $"{count} matching “{query}”{start}" ]
+        elif List.isEmpty found then
+            p [ _class "count" ] [ str "No comics here yet." ]
+
+        yield! archivePage series query from found
+    ]
+
+let archive (series: Archive.Series) isComplete total query from found =
+    layout series.Name [
+        header [ _class "top" ] [
+            siteLinks $"/archive/{series.Key}"
+            form [
+                _action $"/archive/{series.Key}"
+                attr "role" "search"
+                attr "hx-get" $"/archive/{series.Key}"
+                attr "hx-target" "#results"
+                attr "hx-trigger" "input changed delay:300ms from:#q, change from:#from, submit"
+                attr "hx-push-url" "true"
+                attr "hx-sync" "this:replace"
+            ] [
+                input [
+                    _id "q"
+                    _type "search"
+                    _name "q"
+                    _value query
+                    _placeholder $"Search {series.Name}"
+                    attr "aria-label" $"Search {series.Name}"
+                    _autocomplete "off"
+                ]
+                input [
+                    _id "from"
+                    _type "number"
+                    _name "from"
+                    _min "1"
+                    _max (string (max 1 total))
+                    if from > 1 then _value (string from)
+                    _placeholder $"No. 1–{total}"
+                    attr "aria-label" "Start at number"
+                ]
+                searchButton "Search"
+            ]
+            a [ _href $"/archive/{series.Key}/random" ] [ str "Random" ]
+        ]
+        main [] [
+            if not isComplete && total > 0 then
+                p [ _class "count" ] [ str "The text of these comics is still being read, so searches may miss some." ]
+
+            div [ _id "results" ] (archiveResults series query from found)
+        ]
+    ]
+
+let archiveItem (series: Archive.Series) (item: Archive.Item) total =
+    let link label number =
+        (if number >= 1 && number <= total then Some $"/archive/{series.Key}/{number}" else None) |> pagerLink label
+
+    layout $"{series.Name} no. {item.Number}" [
+        header [ _class "top" ] [
+            siteLinks ""
+            nav [ _class "pager"; attr "aria-label" series.Name ] [
+                link "← Previous" (item.Number - 1)
+                a [ _href $"/archive/{series.Key}/random" ] [ str "Random" ]
+                link "Next →" (item.Number + 1)
+            ]
+        ]
+        main [] [
+            article [ _class "single" ] [
+                header [] [
+                    h1 [] [ a [ _href (archiveUrl series "" item.Number) ] [ str series.Name ] ]
+                    span [ _class "date" ] [ str $"No. {item.Number} of {total}" ]
+                ]
+                div [ _class "images" ] [ archiveImage series item ]
+                yield! textDetails item.Text
+            ]
+        ]
+    ]
+
 let notFound =
     layout "Not found" [
-        header [ _class "top" ] [ a [ _class "home"; _href "/" ] [ str "Comics" ] ]
+        header [ _class "top" ] [ siteLinks "" ]
         main [] [ p [ _class "count" ] [ str "That comic does not exist." ] ]
     ]

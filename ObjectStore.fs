@@ -73,6 +73,12 @@ type StoredImage = {
     Caption: string option
 }
 
+// Lists the names of all objects in a bucket.
+let listNames bucketName (context: StorageContext.Context) =
+    context.StorageClient.ListObjects(bucketName)
+    |> Seq.map (fun object -> object.Name)
+    |> Seq.toList
+
 // Lists the comic images in the bucket. The failure states next to them are JSON.
 let listImages (context: StorageContext.Context) =
     let metadataValue key (object: Google.Apis.Storage.v1.Data.Object) =

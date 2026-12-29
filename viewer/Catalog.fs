@@ -1,7 +1,6 @@
 module comicviewer.Catalog
 
 open System
-open System.Threading
 open Google.Cloud.Firestore
 
 // Reads the index that the downloader's /jobs/index job keeps in Firestore, and holds
@@ -24,6 +23,8 @@ type Strip = {
     Images: Image list
     Captions: string list
     Text: string
+    // Text and captions, ready for searching.
+    SearchText: string
 }
 
 type Catalog = {
@@ -33,8 +34,11 @@ type Catalog = {
     ImagesById: Map<string, Image>
     // Slug and display name, by name.
     Comics: (string * string) list
-    LoadedAt: DateTimeOffset
 }
+
+// Indexed before they were taken out of the viewer. The first three have public archives,
+// and the other two have their own pages (Archive.fs).
+let private hidden = set [ "xkcd"; "slackwyrm"; "swords"; "calvinandhobbes"; "thefarside" ]
 
 type Entry = {
     Image: Image
@@ -53,6 +57,8 @@ let private timeZone = TimeZoneInfo.FindSystemTimeZoneById "Europe/Oslo"
 
 let private toStrip (parts: Entry list) =
     let first = List.head parts
+    let captions = parts |> List.choose (fun part -> part.Caption)
+    let text = parts |> List.map (fun part -> part.Text) |> String.concat "\n"
 
     { Id = first.Image.Id
       Slug = first.Slug
@@ -60,8 +66,9 @@ let private toStrip (parts: Entry list) =
       PublishedAt = first.DownloadedAt
       Day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(first.DownloadedAt, timeZone).DateTime)
       Images = parts |> List.map (fun part -> part.Image)
-      Captions = parts |> List.choose (fun part -> part.Caption)
-      Text = parts |> List.map (fun part -> part.Text) |> String.concat "\n" }
+      Captions = captions
+      Text = text
+      SearchText = text :: captions |> String.concat " " |> Search.normalize }
 
 let private groupParts (entries: Entry list) =
     let addEntry entry strips =
@@ -71,7 +78,7 @@ let private groupParts (entries: Entry list) =
 
     List.foldBack addEntry (entries |> List.sortBy (fun entry -> entry.DownloadedAt)) []
 
-let build loadedAt (entries: Entry list) =
+let build (entries: Entry list) =
     let strips =
         entries
         |> List.groupBy (fun entry -> entry.Slug)
@@ -82,8 +89,7 @@ let build loadedAt (entries: Entry list) =
     { Strips = strips
       StripsById = strips |> List.map (fun strip -> strip.Id, strip) |> Map.ofList
       ImagesById = entries |> List.map (fun entry -> entry.Image.Id, entry.Image) |> Map.ofList
-      Comics = strips |> List.map (fun strip -> strip.Slug, strip.Comic) |> List.distinctBy fst |> List.sortBy snd
-      LoadedAt = loadedAt }
+      Comics = strips |> List.map (fun strip -> strip.Slug, strip.Comic) |> List.distinctBy fst |> List.sortBy snd }
 
 let private toEntry (document: DocumentSnapshot) =
     let optional (name: string) =
@@ -101,32 +107,17 @@ let private toEntry (document: DocumentSnapshot) =
       Caption = optional "caption"
       Text = optional "text" |> Option.defaultValue "" }
 
+let load (firestore: FirestoreDb) =
+    task {
+        let! snapshot = firestore.Collection("comics").GetSnapshotAsync()
+
+        return
+            snapshot.Documents
+            |> Seq.map toEntry
+            |> Seq.filter (fun entry -> not (Set.contains entry.Slug hidden))
+            |> Seq.toList
+            |> build
+    }
+
 // New comics arrive every few hours, so a short delay before they show is fine.
-let private maxAge = TimeSpan.FromMinutes 10.0
-
-type Store(firestore: FirestoreDb) =
-    let gate = new SemaphoreSlim(1, 1)
-    let mutable current: Catalog option = None
-
-    let fresh () =
-        current |> Option.filter (fun catalog -> DateTimeOffset.UtcNow - catalog.LoadedAt < maxAge)
-
-    member _.Get() =
-        task {
-            match fresh () with
-            | Some catalog -> return catalog
-            | None ->
-                do! gate.WaitAsync()
-
-                try
-                    // Another request may have loaded it while this one waited.
-                    match fresh () with
-                    | Some catalog -> return catalog
-                    | None ->
-                        let! snapshot = firestore.Collection("comics").GetSnapshotAsync()
-                        let catalog = snapshot.Documents |> Seq.map toEntry |> Seq.toList |> build DateTimeOffset.UtcNow
-                        current <- Some catalog
-                        return catalog
-                finally
-                    gate.Release() |> ignore
-        }
+let maxAge (_: Catalog) = TimeSpan.FromMinutes 10.0

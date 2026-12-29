@@ -20,18 +20,24 @@ strips first, can show one comic at a time, and searches the text and captions i
 A date picker starts the list at an earlier day, and `/calendar` shows how many strips each day of a month has.
 All words must match, also as part of a longer word. When nothing matches, one misread letter per longer word is allowed.
 
-It keeps the whole index in memory and reads it again when it is more than 10 minutes old. Images are served
-from the app bucket through the viewer, so the bucket stays private.
+Calvin and Hobbes and The Far Side have a page each (`/archive/calvin`, `/archive/farside`) with every strip in the
+[source bucket](#source-bucket-comics-calvin-and-hobbes-the-far-side), numbered in order. Their daily strips are not in
+the list of new comics, and neither are XKCD, Slack Wyrm and Swords, which have public archives. All five are still
+downloaded and sent as before.
+
+It keeps the whole index in memory and reads it again when it is more than 10 minutes old, or a day for the archives.
+Images are served from the buckets through the viewer, so the buckets stay private.
 
 Only the account in `viewer_email` can open it, through Identity-Aware Proxy. See
 [`bootstrap/README.md`](bootstrap/README.md) for turning it on.
 
 To run it locally with your own Google credentials (`gcloud auth application-default login`). Being the owner of the
-project is not enough to see the images: your account also needs `roles/storage.objectViewer` on the app bucket.
+project is not enough to see the images: your account also needs `roles/storage.objectViewer` on the buckets.
 
 ```powershell
 $env:GCP_PROJECT_ID = "your-gcp-project-id"
 $env:GCS_BUCKET_NAME = "your-app-bucket-name"
+$env:CALVIN_HOBBES_SOURCE_BUCKET = "your-source-bucket-name" # optional, for the archive pages
 dotnet run --project viewer
 ```
 
@@ -146,8 +152,12 @@ The alert email and Telegram message are sent once, on the third failed run in a
 | `ocrAttempts` | How many times reading the text has failed |
 | `ocrAt` | When the text was read |
 
+The comics that the viewer leaves out are not indexed. Instead, the `archive` collection has one document per image in the
+source bucket, with the object name as ID and the fields `slug` (`calvin` or `farside`), `objectName`, `text`, `ocrStatus`,
+`ocrAttempts` and `ocrAt`. New comics are read first, and the archives get what is left of each run.
+
 The job runs 20 minutes after each download. It compares the bucket with the newest document in the index,
-so an empty index is filled with every comic already stored. It reads at most 400 images per run, and the
+so an empty index is filled with every comic already stored. It reads at most 400 images per collection and run, and the
 rest wait for the next one. To work through a backlog faster, start the job again after each run finishes:
 
 ```powershell

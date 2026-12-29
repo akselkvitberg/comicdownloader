@@ -3,6 +3,7 @@ module comicdownloader.ComicIndex
 open System
 open System.Collections.Generic
 open System.Diagnostics
+open System.Text.RegularExpressions
 open System.Threading.Tasks
 open Google.Api.Gax.Grpc
 open Google.Cloud.Firestore
@@ -19,7 +20,15 @@ type Settings = {
     Vision: ImageAnnotatorClient
 }
 
-let private collectionName = "comics"
+let private comicsCollection = "comics"
+
+// One document per image in the source bucket, which holds all of Calvin and Hobbes and
+// The Far Side. The viewer shows these as archives of their own.
+let private archiveCollection = "archive"
+
+// Left out of the index: the first three have public archives, and the strips of the
+// other two are in the archive collection.
+let private notIndexed = set [ "xkcd"; "slackwyrm"; "swords"; "calvinandhobbes"; "thefarside" ]
 
 let private statusPending = "pending"
 let private statusDone = "done"
@@ -70,8 +79,10 @@ let private attemptsBeforeGivingUp = 5
 let private errorsBeforeAlert = 5
 let private attemptsBeforeAlert = 3
 
+let private slugOf (image: ObjectStore.StoredImage) = image.Name.Split('/')[0]
+
 let private toDocument (image: ObjectStore.StoredImage) =
-    let slug = image.Name.Split('/')[0]
+    let slug = slugOf image
 
     let comic =
         image.Comic
@@ -90,9 +101,40 @@ let private toDocument (image: ObjectStore.StoredImage) =
         "ocrAttempts", box 0
     ]
 
+// Creates the documents that do not exist yet and returns how many there were.
+let private createMissing (settings: Settings) (collection: CollectionReference) (documents: (string * IDictionary<string, objnull>) list) =
+    task {
+        let mutable added = 0
+
+        for chunk in documents |> List.chunkBySize maxBatchSize do
+            let references = chunk |> List.map (fun (id, _) -> collection.Document(id))
+            let! snapshots = settings.Firestore.GetAllSnapshotsAsync(references)
+
+            let existing =
+                snapshots
+                |> Seq.filter (fun snapshot -> snapshot.Exists)
+                |> Seq.map (fun snapshot -> snapshot.Id)
+                |> Set.ofSeq
+
+            let missing =
+                List.zip references chunk
+                |> List.filter (fun (reference, _) -> not (Set.contains reference.Id existing))
+
+            if not (List.isEmpty missing) then
+                let batch = settings.Firestore.StartBatch()
+
+                for reference, (_, fields) in missing do
+                    batch.Create(reference, fields) |> ignore
+
+                let! _ = batch.CommitAsync()
+                added <- added + missing.Length
+
+        return added
+    }
+
 let private addMissing (logger: ILogger) (settings: Settings) storageContext =
     task {
-        let comics = settings.Firestore.Collection(collectionName)
+        let comics = settings.Firestore.Collection(comicsCollection)
         let! newest = comics.OrderByDescending("downloadedAt").Limit(1).GetSnapshotAsync()
 
         // An empty index has no newest comic, so the first run covers the whole bucket.
@@ -103,39 +145,42 @@ let private addMissing (logger: ILogger) (settings: Settings) storageContext =
             |> Option.defaultValue DateTimeOffset.MinValue
 
         // Oldest first, so a run that stops halfway is picked up where it left off.
-        let batches =
+        let! added =
             ObjectStore.listImages storageContext
-            |> List.filter (fun image -> image.CreatedAt >= since)
+            |> List.filter (fun image -> image.CreatedAt >= since && not (Set.contains (slugOf image) notIndexed))
             |> List.sortBy (fun image -> image.CreatedAt)
-            |> List.chunkBySize maxBatchSize
-
-        let mutable added = 0
-
-        for images in batches do
-            let references = images |> List.map (fun image -> comics.Document(image.Name.Replace('/', '_')))
-            let! snapshots = settings.Firestore.GetAllSnapshotsAsync(references)
-
-            let existing =
-                snapshots
-                |> Seq.filter (fun snapshot -> snapshot.Exists)
-                |> Seq.map (fun snapshot -> snapshot.Id)
-                |> Set.ofSeq
-
-            let missing =
-                List.zip references images
-                |> List.filter (fun (reference, _) -> not (Set.contains reference.Id existing))
-
-            if not (List.isEmpty missing) then
-                let batch = settings.Firestore.StartBatch()
-
-                for reference, image in missing do
-                    batch.Create(reference, toDocument image) |> ignore
-
-                let! _ = batch.CommitAsync()
-                added <- added + missing.Length
+            |> List.map (fun image -> image.Name.Replace('/', '_'), toDocument image)
+            |> createMissing settings comics
 
         logger.LogInformation("Added {AddedCount} comics to the index", [| box added |])
-        return added
+    }
+
+// The names the download job looks for: {series}_{yyyyMMdd}_{part}.
+let private archiveName = Regex(@"^(calvin|farside)_\d{8}_\d+$")
+
+// The archive hardly ever changes, so its documents are only compared one by one when
+// there are fewer of them than images.
+let private addMissingFromArchive (logger: ILogger) (settings: Settings) bucketName storageContext =
+    task {
+        let archive = settings.Firestore.Collection(archiveCollection)
+        let names = ObjectStore.listNames bucketName storageContext |> List.filter archiveName.IsMatch
+        let! indexed = archive.Count().GetSnapshotAsync()
+
+        if indexed.Count.GetValueOrDefault() < int64 names.Length then
+            let! added =
+                names
+                |> List.map (fun name ->
+                    name,
+                    dict [
+                        "slug", box (name.Split('_')[0])
+                        "objectName", box name
+                        "text", null
+                        "ocrStatus", box statusPending
+                        "ocrAttempts", box 0
+                    ])
+                |> createMissing settings archive
+
+            logger.LogInformation("Added {AddedCount} comics to the archive index", [| box added |])
     }
 
 type private OcrOutcome =
@@ -144,7 +189,7 @@ type private OcrOutcome =
     | Errored of DocumentSnapshot * exn
     | OutOfTime
 
-let private readText (logger: ILogger) (settings: Settings) (storageContext: StorageContext.Context) (document: DocumentSnapshot) =
+let private readText (logger: ILogger) (settings: Settings) (bucketName: string) (document: DocumentSnapshot) =
     task {
         let objectName = document.GetValue<string>("objectName")
 
@@ -154,7 +199,7 @@ let private readText (logger: ILogger) (settings: Settings) (storageContext: Sto
             )
 
         try
-            let image = Image.FromUri($"gs://{storageContext.BucketName}/{objectName}")
+            let image = Image.FromUri($"gs://{bucketName}/{objectName}")
             let imageContext = ImageContext()
             imageContext.LanguageHints.AddRange(languageHints (document.GetValue<string>("slug")))
 
@@ -215,10 +260,8 @@ let private recordErrors (logger: ILogger) (settings: Settings) othersWorked (do
         return attempts
     }
 
-let private readPending (logger: ILogger) (settings: Settings) storageContext =
+let private readPending (logger: ILogger) (settings: Settings) (elapsed: Stopwatch) (collectionName: string) bucketName =
     task {
-        let elapsed = Stopwatch.StartNew()
-
         let! pending =
             settings.Firestore
                 .Collection(collectionName)
@@ -230,7 +273,7 @@ let private readPending (logger: ILogger) (settings: Settings) storageContext =
 
         for documents in pending.Documents |> Seq.chunkBySize ocrParallelism do
             if elapsed.Elapsed < ocrTimeBudget then
-                let! results = documents |> Array.map (readText logger settings storageContext) |> Task.WhenAll
+                let! results = documents |> Array.map (readText logger settings bucketName) |> Task.WhenAll
                 outcomes.AddRange results
             else
                 outcomes.AddRange(documents |> Array.map (fun _ -> OutOfTime))
@@ -241,8 +284,8 @@ let private readPending (logger: ILogger) (settings: Settings) storageContext =
         let errors = outcomes |> Seq.choose (function Errored(document, exn) -> Some(document, exn) | _ -> None) |> Seq.toList
 
         logger.LogInformation(
-            "Read the text of {ReadCount} comics; {RejectedCount} rejected, {ErrorCount} errors, {SkippedCount} left for lack of time",
-            [| box read; box rejected; box errors.Length; box (count (function OutOfTime -> true | _ -> false)) |]
+            "Read the text of {ReadCount} in {Collection}; {RejectedCount} rejected, {ErrorCount} errors, {SkippedCount} left for lack of time",
+            [| box read; box collectionName; box rejected; box errors.Length; box (count (function OutOfTime -> true | _ -> false)) |]
         )
 
         match errors with
@@ -257,6 +300,14 @@ let private readPending (logger: ILogger) (settings: Settings) storageContext =
 
 let run (settings: Settings) (logger: ILogger) (storageContext: StorageContext.Context) =
     task {
-        let! _ = addMissing logger settings storageContext
-        do! readPending logger settings storageContext
+        let elapsed = Stopwatch.StartNew()
+        do! addMissing logger settings storageContext
+        do! readPending logger settings elapsed comicsCollection storageContext.BucketName
+
+        // Last, so that new comics never wait for the archive.
+        match storageContext.CalvinAndHobbesBucketName with
+        | Some bucketName ->
+            do! addMissingFromArchive logger settings bucketName storageContext
+            do! readPending logger settings elapsed archiveCollection bucketName
+        | None -> ()
     }
