@@ -2,7 +2,6 @@ module comicviewer.Search
 
 open System
 open System.Text.RegularExpressions
-open Catalog
 
 // Lowercase words separated by single spaces. The text read from an image is broken
 // into lines and full of punctuation that nobody types in a search.
@@ -11,9 +10,6 @@ let normalize (text: string) =
 
 let private words (text: string) =
     text.Split(' ', StringSplitOptions.RemoveEmptyEntries)
-
-let private searchText (strip: Strip) =
-    strip.Text :: strip.Captions |> String.concat " " |> normalize
 
 // True when one inserted, removed or replaced letter separates the two at most.
 let private isClose (a: string) (b: string) =
@@ -30,24 +26,24 @@ let private isClose (a: string) (b: string) =
 // Short words have too many neighbours for a near match to mean anything.
 let private minFuzzyLength = 5
 
-// Finds the strips that contain every word of the query, also as part of a word. When
-// there are none, one misread letter per word is allowed.
-let search (query: string) (strips: Strip list) =
-    match words (normalize query) |> Array.toList with
-    | [] -> strips
-    | terms ->
-        let candidates = strips |> List.map (fun strip -> strip, searchText strip)
-        let contains (text: string) (term: string) = text.Contains(term, StringComparison.Ordinal)
+// Finds the items that contain every word of the query, also as part of a word. When
+// there are none, one misread letter per word is allowed. The text of an item must be
+// normalized already.
+let search (textOf: 'a -> string) (query: string) (items: 'a list) =
+    let contains (text: string) (term: string) = text.Contains(term, StringComparison.Ordinal)
 
-        match candidates |> List.filter (fun (_, text) -> List.forall (contains text) terms) with
+    match words (normalize query) |> Array.toList with
+    | [] -> items
+    | terms ->
+        match items |> List.filter (fun item -> List.forall (contains (textOf item)) terms) with
         | [] ->
-            candidates
-            |> List.filter (fun (_, text) ->
+            items
+            |> List.filter (fun item ->
+                let text = textOf item
                 let textWords = lazy (words text)
 
                 terms
                 |> List.forall (fun term ->
                     contains text term
                     || (term.Length >= minFuzzyLength && textWords.Value |> Array.exists (isClose term))))
-            |> List.map fst
-        | found -> List.map fst found
+        | found -> found

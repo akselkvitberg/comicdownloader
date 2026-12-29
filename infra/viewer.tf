@@ -42,6 +42,15 @@ resource "google_storage_bucket_iam_member" "viewer_app_bucket" {
   member = "serviceAccount:${google_service_account.viewer[0].email}"
 }
 
+# The archive pages show the images in the optional source bucket.
+resource "google_storage_bucket_iam_member" "viewer_calvin_source" {
+  count = var.calvin_hobbes_source_bucket == "" ? 0 : local.viewer_count
+
+  bucket = google_storage_bucket.calvin_hobbes_source[0].name
+  role   = "roles/storage.objectViewer"
+  member = "serviceAccount:${google_service_account.viewer[0].email}"
+}
+
 # iap_enabled only exists in the beta provider in the 6.x series.
 resource "google_cloud_run_v2_service" "viewer" {
   provider = google-beta
@@ -77,6 +86,14 @@ resource "google_cloud_run_v2_service" "viewer" {
         name  = "GCS_BUCKET_NAME"
         value = var.app_bucket_name
       }
+
+      dynamic "env" {
+        for_each = var.calvin_hobbes_source_bucket == "" ? [] : [var.calvin_hobbes_source_bucket]
+        content {
+          name  = "CALVIN_HOBBES_SOURCE_BUCKET"
+          value = env.value
+        }
+      }
     }
   }
 
@@ -84,6 +101,7 @@ resource "google_cloud_run_v2_service" "viewer" {
     google_project_service.apis,
     google_project_iam_member.viewer_firestore,
     google_storage_bucket_iam_member.viewer_app_bucket,
+    google_storage_bucket_iam_member.viewer_calvin_source,
     time_sleep.deployer_iap_role,
   ]
 }
