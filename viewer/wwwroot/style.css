@@ -36,7 +36,7 @@ a:hover { color: var(--accent); }
 
 .home { font-size: 1.2rem; font-weight: 700; text-decoration: none; }
 
-form { display: flex; flex: 1 1 18rem; gap: .5rem; min-width: 0; }
+form { display: flex; flex: 1 1 18rem; flex-wrap: wrap; gap: .5rem; min-width: 0; }
 
 input, select, button {
   min-height: 2.75rem;
@@ -50,6 +50,7 @@ input, select, button {
 
 input { flex: 1 1 8rem; min-width: 0; }
 select { flex: 0 1 11rem; min-width: 0; }
+input[type="date"] { flex: 0 1 10rem; }
 
 nav { display: flex; gap: 1.25rem; margin-left: auto; }
 nav > * { padding: .5rem 0; }
@@ -81,3 +82,26 @@ h1 a, h2 a, .date { text-decoration: none; }
 summary { margin-top: .75rem; color: var(--quiet); cursor: pointer; }
 
 .more { display: block; padding: 1rem; text-align: center; }
+
+/* Calendar */
+#calendar h1 { margin-bottom: .75rem; font-size: 1.4rem; }
+#calendar form { margin-bottom: 1rem; }
+table { width: 100%; border-collapse: separate; border-spacing: .25rem; table-layout: fixed; }
+th { color: var(--quiet); font-size: .85rem; font-weight: 600; }
+td { padding: 0; }
+.day { display: flex; flex-direction: column; min-height: 4.25rem; padding: .4rem .5rem; border: 1px solid transparent; border-radius: .4rem; color: var(--quiet); }
+a.day { background: var(--panel); border-color: var(--line); color: var(--ink); font-weight: 600; text-decoration: none; }
+a.day:hover { border-color: var(--accent); }
+.day small { margin-top: auto; color: var(--quiet); font-weight: 400; }
+
+@media (max-width: 36rem) {
+  /* Title and calendar link share the first row, and the bar scrolls away. */
+  .top { position: static; }
+  .top form { order: 1; flex-basis: 100%; }
+  .top form + a { margin-left: auto; padding: .5rem 0; }
+  .top input[type="search"] { flex-basis: 100%; }
+  .top select, .top input[type="date"], #calendar select { flex: 1 1 8rem; }
+
+  .day { min-height: 3.25rem; padding: .3rem; }
+  .unit { display: none; }
+}
