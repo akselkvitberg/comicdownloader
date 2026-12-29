@@ -11,6 +11,7 @@ open Azure.Core
 open System
 open System.IO
 open Microsoft.Graph.Models
+open Microsoft.Kiota.Abstractions
 open Microsoft.Extensions.Logging
 
 let client = new HttpClient();
@@ -49,6 +50,29 @@ let getAccessToken (logger: ILogger) settings =
             return accessToken, refreshToken
     }
 
+// Files are named by date, but a comic can publish several images on one date, in one
+// run or across runs. Later images get a suffix: 2026.01.31.jpg, 2026.01.31_2.jpg, ...
+// A file that already holds these bytes keeps its name, so that retrying a run whose
+// Telegram send failed does not leave duplicates.
+let chooseFileName (tryDownload: string -> Task<byte array option>) (fileName: string) (bytes: byte array) =
+    let candidate number =
+        if number = 1 then
+            fileName
+        else
+            $"{Path.GetFileNameWithoutExtension fileName}_{number}{Path.GetExtension fileName}"
+
+    let rec tryCandidate number =
+        task {
+            let name = candidate number
+            let! existing = tryDownload name
+
+            match existing with
+            | Some content when content <> bytes -> return! tryCandidate (number + 1)
+            | _ -> return name
+        }
+
+    tryCandidate 1
+
 let uploadFile (logger: ILogger) (settings) folderName fileName (bytes:byte array) =
     match settings with
     | None ->
@@ -70,9 +94,24 @@ let uploadFile (logger: ILogger) (settings) folderName fileName (bytes:byte arra
                 let driveId = drive.Id
 
                 let! appRoot = client.Drives[driveId].Special["AppRoot"].GetAsync()
-                
+
+                let itemAt name = client.Drives[driveId].Items[appRoot.Id].ItemWithPath($"{folderName}/{name}")
+
+                let tryDownload name =
+                    task {
+                        try
+                            use! content = (itemAt name).Content.GetAsync()
+                            use buffer = new MemoryStream()
+                            do! content.CopyToAsync(buffer)
+                            return Some(buffer.ToArray())
+                        with :? ApiException as e when e.ResponseStatusCode = 404 ->
+                            return None
+                    }
+
+                let! fileName = chooseFileName tryDownload fileName bytes
+
                 if totalLength > 4 * 1024 * 1024 then
-                    let request = client.Drives[driveId].Items[appRoot.Id].ItemWithPath($"{folderName}/{fileName}").CreateUploadSession
+                    let request = (itemAt fileName).CreateUploadSession
 
                     let uploadSessionRequestBody = 
                         Drives.Item.Items.Item.CreateUploadSession.CreateUploadSessionPostRequestBody(
@@ -88,7 +127,7 @@ let uploadFile (logger: ILogger) (settings) folderName fileName (bytes:byte arra
                     logger.LogInformation("OneDrive upload completed for {FolderName}/{FileName}", folderName, fileName)
                     return (Ok "File uploaded")
                 else
-                    let! _ = client.Drives[driveId].Items[appRoot.Id].ItemWithPath($"{folderName}/{fileName}").Content.PutAsync(ms)
+                    let! _ = (itemAt fileName).Content.PutAsync(ms)
                     logger.LogInformation("OneDrive upload completed for {FolderName}/{FileName}", folderName, fileName)
                     return (Ok "File uploaded")
             with
