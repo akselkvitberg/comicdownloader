@@ -5,9 +5,7 @@ open System.Threading.Tasks
 open Telegram.Bot
 open Telegram.Bot.Exceptions
 open Telegram.Bot.Types
-open SixLabors.ImageSharp
-open SixLabors.ImageSharp.Formats.Jpeg
-open SixLabors.ImageSharp.Processing
+open SkiaSharp
 open System.Net.Http
 open System.IO
 open Microsoft.Extensions.Logging
@@ -57,31 +55,39 @@ let private resizedMaxSide = 4096
 
 // Returns the original bytes unless Telegram would reject them as a photo.
 let fitPhotoLimits (logger: ILogger) (bytes: byte array) =
-    let info = Image.Identify(bytes)
+    let info = ImageDecoder.readSize bytes
 
     if bytes.Length <= maxPhotoBytes && info.Width + info.Height <= maxPhotoDimensionSum then
         bytes
     else
-        use image = Image.Load(bytes)
+        use bitmap = ImageDecoder.decode bytes
+        use image = SKImage.FromBitmap(bitmap)
 
-        // ResizeMode.Max also scales up, so cap the target at the current size.
-        let maxSide = min resizedMaxSide (max image.Width image.Height)
+        // Never scale up an image that is only too large in bytes.
+        let scale = min 1.0 (float resizedMaxSide / float (max info.Width info.Height))
+        let scaled side = max 1 (int (round (float side * scale)))
+        let target = SKImageInfo(scaled info.Width, scaled info.Height, SKColorType.Rgba8888, SKAlphaType.Opaque)
 
-        image.Mutate(fun context ->
-            context
-                .Resize(ResizeOptions(Mode = ResizeMode.Max, Size = Size(maxSide, maxSide)))
-                .BackgroundColor(Color.White)
-            |> ignore)
+        // JPEG has no transparency, so draw on white. Mipmaps keep thin lines and
+        // lettering intact when scaling down.
+        use surface = SKSurface.Create(target)
+        surface.Canvas.Clear(SKColors.White)
 
-        use output = new MemoryStream()
-        image.SaveAsJpeg(output, JpegEncoder(Quality = 90))
+        surface.Canvas.DrawImage(
+            image,
+            SKRect.Create(float32 target.Width, float32 target.Height),
+            SKSamplingOptions(SKFilterMode.Linear, SKMipmapMode.Linear)
+        )
+
+        use resized = surface.Snapshot()
+        use output = resized.Encode(SKEncodedImageFormat.Jpeg, 90)
 
         logger.LogInformation(
             "Resized image for Telegram from {Width}x{Height} to {NewWidth}x{NewHeight}",
             info.Width,
             info.Height,
-            image.Width,
-            image.Height
+            target.Width,
+            target.Height
         )
 
         output.ToArray()
