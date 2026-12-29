@@ -135,6 +135,8 @@ locals {
     "roles/monitoring.notificationChannelEditor",
     # Firestore database (firestore.tf).
     "roles/datastore.owner",
+    # Who may open the viewer (viewer.tf).
+    "roles/iap.admin",
     # Required to deploy Cloud Run / Scheduler that run AS the other SAs.
     # Without serviceAccountUser, the deployer can't "act as" the runtime/
     # scheduler SAs, and creating those resources fails with a permission error.

@@ -32,3 +32,8 @@ output "workload_identity_provider" {
   description = "Full resource name of the WIF provider, for the GitHub Actions auth step."
   value       = google_iam_workload_identity_pool_provider.github.name
 }
+
+output "viewer_url" {
+  description = "URL of the web viewer (login required). Null when the viewer is disabled."
+  value       = one(google_cloud_run_v2_service.viewer[*].uri)
+}

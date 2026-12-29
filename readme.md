@@ -13,10 +13,31 @@ The service emits Cloud Run-friendly structured JSON logs and OpenTelemetry trac
 
 These job endpoints are intended to be invoked by Cloud Scheduler through an authenticated Cloud Run service.
 
+## Web Viewer
+
+[`viewer/`](viewer/) is a separate Cloud Run service for reading and searching the comics. It shows the newest
+strips first, can show one comic at a time, and searches the text and captions in the [search index](#search-index).
+All words must match, also as part of a longer word. When nothing matches, one misread letter per longer word is allowed.
+
+It keeps the whole index in memory and reads it again when it is more than 10 minutes old. Images are served
+from the app bucket through the viewer, so the bucket stays private.
+
+Only the account in `viewer_email` can open it, through Identity-Aware Proxy. See
+[`bootstrap/README.md`](bootstrap/README.md) for turning it on.
+
+To run it locally with your own Google credentials (`gcloud auth application-default login`). Being the owner of the
+project is not enough to see the images: your account also needs `roles/storage.objectViewer` on the app bucket.
+
+```powershell
+$env:GCP_PROJECT_ID = "your-gcp-project-id"
+$env:GCS_BUCKET_NAME = "your-app-bucket-name"
+dotnet run --project viewer
+```
+
 ## Build
 
 ```powershell
-dotnet build
+dotnet build comicdownloader.slnx
 ```
 
 ## Publish Container Image

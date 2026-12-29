@@ -13,6 +13,7 @@ permissions:
 env:
   REGION: europe-west1
   SERVICE_NAME: comicdownloader
+  VIEWER_NAME: comicviewer
   ARTIFACT_REPO: comicdownloader
 
 jobs:
@@ -44,25 +45,30 @@ jobs:
         with:
           dotnet-version: "10.0.x"
 
-      - name: Build and push container image
+      - name: Build and push container images
         id: image
         env:
           REGISTRY: ${{ env.REGION }}-docker.pkg.dev
-          REPO_PATH: ${{ vars.GCP_PROJECT_ID }}/${{ env.ARTIFACT_REPO }}/${{ env.SERVICE_NAME }}
+          REPO_PATH: ${{ vars.GCP_PROJECT_ID }}/${{ env.ARTIFACT_REPO }}
           TAG: ${{ github.sha }}
         run: |
-          dotnet publish ./comicdownloader.fsproj \
-            --configuration Release \
-            -t:PublishContainer \
-            -p:ContainerRegistry="$REGISTRY" \
-            -p:ContainerRepository="$REPO_PATH" \
-            -p:ContainerImageTag="$TAG"
+          publish() { # <output name> <project> <image name>
+            dotnet publish "$2" \
+              --configuration Release \
+              -t:PublishContainer \
+              -p:ContainerRegistry="$REGISTRY" \
+              -p:ContainerRepository="$REPO_PATH/$3" \
+              -p:ContainerImageTag="$TAG"
 
-          # Resolve the immutable digest so Cloud Run is pinned exactly.
-          DIGEST=$(gcloud artifacts docker images describe \
-            "$REGISTRY/$REPO_PATH:$TAG" \
-            --format='value(image_summary.digest)')
-          echo "image=$REGISTRY/$REPO_PATH@$DIGEST" >> "$GITHUB_OUTPUT"
+            # Resolve the immutable digest so Cloud Run is pinned exactly.
+            DIGEST=$(gcloud artifacts docker images describe \
+              "$REGISTRY/$REPO_PATH/$3:$TAG" \
+              --format='value(image_summary.digest)')
+            echo "$1=$REGISTRY/$REPO_PATH/$3@$DIGEST" >> "$GITHUB_OUTPUT"
+          }
+
+          publish image ./comicdownloader.fsproj "$SERVICE_NAME"
+          publish viewer_image ./viewer/comicviewer.fsproj "$VIEWER_NAME"
 
       - name: Set up Terraform
         uses: hashicorp/setup-terraform@v3
@@ -80,4 +86,7 @@ jobs:
             -var="calvin_hobbes_source_bucket=${{ vars.CALVIN_HOBBES_SOURCE_BUCKET }}" \
             -var="github_repository=${{ github.repository }}" \
             -var="alert_email=${{ vars.ALERT_EMAIL }}" \
-            -var="image=${{ steps.image.outputs.image }}"
+            -var="image=${{ steps.image.outputs.image }}" \
+            -var="viewer_service_name=${{ env.VIEWER_NAME }}" \
+            -var="viewer_email=${{ vars.VIEWER_EMAIL }}" \
+            -var="viewer_image=${{ steps.image.outputs.viewer_image }}"

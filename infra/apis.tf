@@ -14,6 +14,7 @@ locals {
   # (buckets), and the iam/sts/iamcredentials trio plus resourcemanager &
   # serviceusage that Workload Identity Federation and IAM management require.
   # firestore and vision hold the comic index and read the text in the images.
+  # iap is the login in front of the viewer.
   required_apis = [
     "run.googleapis.com",
     "artifactregistry.googleapis.com",
@@ -28,6 +29,7 @@ locals {
     "monitoring.googleapis.com",
     "firestore.googleapis.com",
     "vision.googleapis.com",
+    "iap.googleapis.com",
   ]
 }
 
