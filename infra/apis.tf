@@ -13,6 +13,7 @@ locals {
   # (image repo), secretmanager (secrets), cloudscheduler (cron jobs), storage
   # (buckets), and the iam/sts/iamcredentials trio plus resourcemanager &
   # serviceusage that Workload Identity Federation and IAM management require.
+  # firestore and vision hold the comic index and read the text in the images.
   required_apis = [
     "run.googleapis.com",
     "artifactregistry.googleapis.com",
@@ -25,6 +26,8 @@ locals {
     "cloudresourcemanager.googleapis.com",
     "serviceusage.googleapis.com",
     "monitoring.googleapis.com",
+    "firestore.googleapis.com",
+    "vision.googleapis.com",
   ]
 }
 

@@ -81,6 +81,13 @@ variable "refresh_schedule" {
   default     = "0 0 * * *"
 }
 
+# Runs 20 minutes after each download so new comics are searchable soon after.
+variable "index_schedule" {
+  type        = string
+  description = "Cron schedule for the job that indexes comics and reads their text."
+  default     = "20 */5 * * *"
+}
+
 variable "scheduler_time_zone" {
   type        = string
   description = "IANA time zone for the Cloud Scheduler jobs."

@@ -133,6 +133,15 @@ builder.Services.AddSingleton<StorageContext.Context>(fun _ ->
     storageContext)
 |> ignore
 
+builder.Services.AddSingleton<ComicIndex.Settings>(fun _ ->
+    let settings: ComicIndex.Settings = {
+        Firestore = Google.Cloud.Firestore.FirestoreDb.Create(requireSetting builder.Configuration "GCP project id" [ "GCP_PROJECT_ID"; "GOOGLE_CLOUD_PROJECT" ])
+        Vision = Google.Cloud.Vision.V1.ImageAnnotatorClient.Create()
+    }
+
+    settings)
+|> ignore
+
 let app = builder.Build()
 
 app.MapGet(
@@ -147,6 +156,19 @@ app.MapPost("/jobs/download", Func<HttpContext, Task<IResult>>(runJob "download"
 app.MapPost(
     "/jobs/refresh-onedrive",
     Func<HttpContext, Task<IResult>>(runJob "refresh-onedrive" TimedDownload.runRefreshOneDriveToken)
+)
+|> ignore
+
+app.MapPost(
+    "/jobs/index",
+    Func<HttpContext, Task<IResult>>(fun context ->
+        let index logger storageContext =
+            task {
+                let settings = context.RequestServices.GetRequiredService<ComicIndex.Settings>()
+                do! ComicIndex.run settings logger storageContext
+            }
+
+        runJob "index" index context)
 )
 |> ignore
 

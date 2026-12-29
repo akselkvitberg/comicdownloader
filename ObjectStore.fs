@@ -1,5 +1,6 @@
 module ObjectStore
 
+open System
 open System.IO
 open System.Text
 
@@ -33,3 +34,61 @@ let store container path contentType (data: byte array) (context: StorageContext
     context.StorageClient.UploadObject(context.BucketName, StorageContext.objectName container path, contentType, stream)
     |> ignore
     true
+
+let private comicKey = "comic"
+let private captionKey = "caption"
+
+// GCS allows 8 KiB of custom metadata per object.
+let private maxCaptionLength = 2000
+
+// Keeps the comic's name and caption on the object, so everything known about an
+// image is stored in the same write as the image itself.
+let storeImage (comicName: string) hash contentType (caption: string option) (data: byte array) (context: StorageContext.Context) =
+    let metadata = dict [
+        comicKey, comicName
+
+        match caption with
+        | Some text when not (String.IsNullOrWhiteSpace text) ->
+            captionKey, text.Substring(0, min maxCaptionLength text.Length)
+        | _ -> ()
+    ]
+
+    let object =
+        Google.Apis.Storage.v1.Data.Object(
+            Bucket = context.BucketName,
+            Name = StorageContext.objectName comicName hash,
+            ContentType = contentType,
+            Metadata = metadata
+        )
+
+    use stream = new MemoryStream(data)
+    context.StorageClient.UploadObject(object, stream) |> ignore
+
+type StoredImage = {
+    Name: string
+    ContentType: string
+    CreatedAt: DateTimeOffset
+    // None for images stored before these were kept.
+    Comic: string option
+    Caption: string option
+}
+
+// Lists the comic images in the bucket. The failure states next to them are JSON.
+let listImages (context: StorageContext.Context) =
+    let metadataValue key (object: Google.Apis.Storage.v1.Data.Object) =
+        match object.Metadata with
+        | null -> None
+        | metadata ->
+            match metadata.TryGetValue key with
+            | true, value -> Some value
+            | _ -> None
+
+    context.StorageClient.ListObjects(context.BucketName)
+    |> Seq.filter (fun object -> object.ContentType <> "application/json")
+    |> Seq.map (fun object ->
+        { Name = object.Name
+          ContentType = object.ContentType
+          CreatedAt = object.TimeCreatedDateTimeOffset.Value
+          Comic = metadataValue comicKey object
+          Caption = metadataValue captionKey object })
+    |> Seq.toList

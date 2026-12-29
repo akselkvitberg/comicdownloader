@@ -68,3 +68,33 @@ resource "google_cloud_scheduler_job" "refresh_onedrive" {
     google_cloud_run_v2_service_iam_member.scheduler_invoker,
   ]
 }
+
+# Indexes new comics in Firestore and reads their text with Cloud Vision. The
+# first run also picks up every comic already in the bucket.
+resource "google_cloud_scheduler_job" "index" {
+  name      = "${var.service_name}-index"
+  region    = var.region
+  schedule  = var.index_schedule
+  time_zone = var.scheduler_time_zone
+
+  # Matches Cloud Run's default request timeout. The job stops starting new work
+  # after 200 seconds (ocrTimeBudget in ComicIndex.fs).
+  attempt_deadline = "300s"
+
+  http_target {
+    http_method = "POST"
+    uri         = "${local.service_url}/jobs/index"
+
+    oidc_token {
+      service_account_email = google_service_account.scheduler.email
+      audience              = local.service_url
+    }
+  }
+
+  depends_on = [
+    google_project_service.apis,
+    google_cloud_run_v2_service_iam_member.scheduler_invoker,
+    google_firestore_database.default,
+    google_project_iam_member.runtime_firestore,
+  ]
+}

@@ -9,6 +9,7 @@ The service emits Cloud Run-friendly structured JSON logs and OpenTelemetry trac
 - `GET /health` returns a simple health response.
 - `POST /jobs/download` runs the comic download workflow.
 - `POST /jobs/refresh-onedrive` refreshes the stored OneDrive refresh token.
+- `POST /jobs/index` adds new comics to the search index and reads the text in them.
 
 These job endpoints are intended to be invoked by Cloud Scheduler through an authenticated Cloud Run service.
 
@@ -99,8 +100,42 @@ Downloaded comic images are stored in GCS as normalized object paths:
 
 - `<comic-name>/<hash>`
 
+Each object also carries the comic's name and caption as custom metadata (`comic`, `caption`).
+Images stored before the search index was added have neither.
+
 Those same objects are used as the dedupe markers, so an existing object means the comic has already been processed.
 A comic whose Telegram send fails is not stored, so the next run tries it again.
 
 `failures/<comic-name>` holds the number of runs in a row in which a comic failed to download, and whether it has alerted.
 The alert email and Telegram message are sent once, on the third failed run in a row. A successful run resets this.
+
+## Search Index
+
+`/jobs/index` keeps one Firestore document per image in the `comics` collection, with the ID `<comic-name>_<hash>`:
+
+| Field | Content |
+| --- | --- |
+| `comic`, `slug` | Display name, and the normalized name used in object paths |
+| `objectName`, `contentType` | Where the image is in the app bucket, and its type |
+| `downloadedAt` | When the image was stored |
+| `caption` | Caption from the source, such as XKCD's alt text, or null |
+| `text` | Text that Cloud Vision read in the image, or null until it has been read |
+| `ocrStatus` | `pending`, `done` or `failed` (Vision rejected the image, or reading it kept failing) |
+| `ocrAttempts` | How many times reading the text has failed |
+| `ocrAt` | When the text was read |
+
+The job runs 20 minutes after each download. It compares the bucket with the newest document in the index,
+so an empty index is filled with every comic already stored. It reads at most 400 images per run, and the
+rest wait for the next one. To work through a backlog faster, start the job again after each run finishes:
+
+```powershell
+gcloud scheduler jobs run comicdownloader-index --location=europe-west1
+```
+
+To read a comic's text again, set its `ocrStatus` back to `pending` and its `ocrAttempts` to `0`.
+
+A comic that cannot be read is tried again on later runs and marked `failed` after five attempts, as long as
+other comics can be read. The job itself only fails, and so alerts, when nothing in a run could be read and
+either five or more comics failed or one of them failed for the third time.
+
+Cloud Vision is free for the first 1,000 images each month, then costs $1.50 per 1,000.
