@@ -58,6 +58,15 @@ resource "google_storage_bucket_iam_member" "runtime_calvin_source" {
   member = "serviceAccount:${google_service_account.runtime.email}"
 }
 
+# Read/write the comic index in Firestore. datastore.user covers documents only,
+# not creating or deleting databases. Vision needs no role of its own: it reads
+# the images with the bucket access granted above.
+resource "google_project_iam_member" "runtime_firestore" {
+  project = var.project_id
+  role    = "roles/datastore.user"
+  member  = "serviceAccount:${google_service_account.runtime.email}"
+}
+
 ###############################################################################
 # Scheduler service account permissions
 ###############################################################################
@@ -124,6 +133,8 @@ locals {
     # Alert policy and its email channel (monitoring.tf).
     "roles/monitoring.alertPolicyEditor",
     "roles/monitoring.notificationChannelEditor",
+    # Firestore database (firestore.tf).
+    "roles/datastore.owner",
     # Required to deploy Cloud Run / Scheduler that run AS the other SAs.
     # Without serviceAccountUser, the deployer can't "act as" the runtime/
     # scheduler SAs, and creating those resources fails with a permission error.

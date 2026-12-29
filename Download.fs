@@ -93,7 +93,7 @@ let downloadImages (logger: ILogger) (storageContext: StorageContext.Context) =
                 // The stored object marks the comic as processed, so leave it out when the
                 // send failed and let the next run try again.
                 if Result.isOk telegramResult || Option.isNone telegramSettings then
-                    BlobClient.storeBinary comicName hash bytes storageContext |> ignore
+                    BlobClient.storeImage comicName hash bytes caption storageContext
                     logger.LogInformation("Stored {ComicName} bytes in object storage under hash {Hash}", [| box comicName; box hash |])
         }
 

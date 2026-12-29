@@ -21,8 +21,10 @@ let private deserialize<'a> (data: string) =
 
 let private imageContentType (data: byte array) =
     let header = data |> Array.truncate 4
+    let isWebp = data.Length >= 12 && header = "RIFF"B && data[8..11] = "WEBP"B
 
     match header with
+    | _ when isWebp -> "image/webp"
     | [| 0xFFuy; 0xD8uy; _; _ |] -> "image/jpeg"
     | [| 0x42uy; 0x4Duy; _; _ |] -> "image/bmp"
     | [| 0x47uy; 0x49uy; 0x46uy; _ |] -> "image/gif"
@@ -39,8 +41,8 @@ let store container path (data:'a) (context: StorageContext.Context) =
         |> Encoding.UTF8.GetBytes
         |> fun bytes -> ObjectStore.store container path "application/json" bytes context
 
-let storeBinary container path (data: byte array) (context: StorageContext.Context) =
-    ObjectStore.store container path (imageContentType data) data context
+let storeImage comicName hash (data: byte array) caption (context: StorageContext.Context) =
+    ObjectStore.storeImage comicName hash (imageContentType data) caption data context
 
 let load<'a> container path (context: StorageContext.Context) =
     let data =
