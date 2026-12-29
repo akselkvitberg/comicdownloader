@@ -52,7 +52,12 @@ let private legacyNames =
     |> Map.ofList
 
 // Vision detects English by itself, but Norwegian needs a hint to get æ, ø and å right.
-let private norwegianComics = set [ "lunchtu"; "lunche24"; "dunce"; "absurdgalleriet" ]
+let private norwegianComics =
+    set [
+        "lunchtu"; "lunche24"; "dunce"; "absurdgalleriet"
+        // Imported, and no longer downloaded.
+        "hjalmar"; "lunchvg"; "nemi"; "pondus"; "rutetid"; "storefri"; "tegnehanne"; "vggjesteserie"
+    ]
 
 let private languageHints slug =
     if Set.contains slug norwegianComics then [ "no" ] else []
@@ -94,7 +99,7 @@ let private toDocument (image: ObjectStore.StoredImage) =
         "slug", box slug
         "objectName", box image.Name
         "contentType", box image.ContentType
-        "downloadedAt", box (Timestamp.FromDateTimeOffset image.CreatedAt)
+        "downloadedAt", box (image.PublishedAt |> Option.defaultValue image.CreatedAt |> Timestamp.FromDateTimeOffset)
         "caption", (image.Caption |> Option.map box |> Option.defaultValue null)
         "text", null
         "ocrStatus", box statusPending

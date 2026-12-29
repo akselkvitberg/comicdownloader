@@ -1,6 +1,7 @@
 module ObjectStore
 
 open System
+open System.Globalization
 open System.IO
 open System.Text
 
@@ -38,6 +39,9 @@ let store container path contentType (data: byte array) (context: StorageContext
 let private comicKey = "comic"
 let private captionKey = "caption"
 
+// Only on imported images, which were stored long after they were published.
+let private publishedKey = "published"
+
 // GCS allows 8 KiB of custom metadata per object.
 let private maxCaptionLength = 2000
 
@@ -68,6 +72,8 @@ type StoredImage = {
     Name: string
     ContentType: string
     CreatedAt: DateTimeOffset
+    // When the comic came out, for images that were not stored right away.
+    PublishedAt: DateTimeOffset option
     // None for images stored before these were kept.
     Comic: string option
     Caption: string option
@@ -95,6 +101,9 @@ let listImages (context: StorageContext.Context) =
         { Name = object.Name
           ContentType = object.ContentType
           CreatedAt = object.TimeCreatedDateTimeOffset.Value
+          PublishedAt =
+            metadataValue publishedKey object
+            |> Option.map (fun value -> DateTimeOffset.Parse(value, CultureInfo.InvariantCulture))
           Comic = metadataValue comicKey object
           Caption = metadataValue captionKey object })
     |> Seq.toList

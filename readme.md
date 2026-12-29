@@ -129,7 +129,8 @@ Downloaded comic images are stored in GCS as normalized object paths:
 - `<comic-name>/<hash>`
 
 Each object also carries the comic's name and caption as custom metadata (`comic`, `caption`).
-Images stored before the search index was added have neither.
+Images stored before the search index was added have neither. Images imported from an older collection also have
+`published`, the time the comic came out, such as `2016-01-27T12:00:00Z`.
 
 Those same objects are used as the dedupe markers, so an existing object means the comic has already been processed.
 A comic whose Telegram send fails is not stored, so the next run tries it again.
@@ -145,7 +146,7 @@ The alert email and Telegram message are sent once, on the third failed run in a
 | --- | --- |
 | `comic`, `slug` | Display name, and the normalized name used in object paths |
 | `objectName`, `contentType` | Where the image is in the app bucket, and its type |
-| `downloadedAt` | When the image was stored |
+| `downloadedAt` | When the image was stored, or `published` for an imported one |
 | `caption` | Caption from the source, such as XKCD's alt text, or null |
 | `text` | Text that Cloud Vision read in the image, or null until it has been read |
 | `ocrStatus` | `pending`, `done` or `failed` (Vision rejected the image, or reading it kept failing) |
