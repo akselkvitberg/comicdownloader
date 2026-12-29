@@ -23,20 +23,39 @@ let private queryValue (context: HttpContext) name =
     | true, values -> (string values).Trim()
     | _ -> ""
 
+let private ofComic slug (strips: Catalog.Strip list) =
+    strips |> List.filter (fun strip -> slug = "" || strip.Slug = slug)
+
+let private calendar (store: Catalog.Store) (context: HttpContext) =
+    task {
+        let! catalog = store.Get()
+        let comic = queryValue context "comic"
+        let strips = ofComic comic catalog.Strips
+
+        let month =
+            Calendar.tryParseMonth (queryValue context "month")
+            |> Option.orElse (Calendar.months strips |> List.tryHead)
+            |> Option.defaultValue (Calendar.monthOf (DateOnly.FromDateTime DateTime.UtcNow))
+
+        return page 200 (Views.calendar catalog comic month strips)
+    }
+
 let private feed (store: Catalog.Store) (context: HttpContext) =
     task {
         let! catalog = store.Get()
-        let filter: Views.Filter = { Comic = queryValue context "comic"; Query = queryValue context "q" }
+
+        let filter: Views.Filter = {
+            Comic = queryValue context "comic"
+            Query = queryValue context "q"
+            Until = Calendar.tryParseDay (queryValue context "date")
+        }
 
         let number =
             match Int32.TryParse(queryValue context "page") with
             | true, value when value >= 1 && value <= 100000 -> value
             | _ -> 1
 
-        let found =
-            catalog.Strips
-            |> List.filter (fun strip -> filter.Comic = "" || strip.Slug = filter.Comic)
-            |> Search.search filter.Query
+        let matching = catalog.Strips |> ofComic filter.Comic |> Search.search filter.Query
 
         // The same address answers with a whole page or only the part htmx asks for.
         context.Response.Headers.Vary <- "HX-Request, HX-History-Restore-Request, HX-Target"
@@ -45,13 +64,13 @@ let private feed (store: Catalog.Store) (context: HttpContext) =
         if has "HX-Request" && not (has "HX-History-Restore-Request") then
             let nodes =
                 if has "HX-Target" && string context.Request.Headers["HX-Target"] = "results" then
-                    Views.results filter number found
+                    Views.results filter number matching
                 else
-                    Views.strips filter number found
+                    Views.nextPage filter number matching
 
             return Results.Content(RenderView.AsString.htmlNodes nodes, "text/html; charset=utf-8")
         else
-            return page 200 (Views.feed catalog filter number found)
+            return page 200 (Views.feed catalog filter number matching)
     }
 
 let private strip (store: Catalog.Store) (id: string) =
@@ -120,6 +139,8 @@ let main args =
     app.UseStaticFiles() |> ignore
 
     app.MapGet("/", Func<HttpContext, Catalog.Store, Task<IResult>>(fun context store -> feed store context)) |> ignore
+
+    app.MapGet("/calendar", Func<HttpContext, Catalog.Store, Task<IResult>>(fun context store -> calendar store context)) |> ignore
 
     app.MapGet("/strip/{id}", Func<string, Catalog.Store, Task<IResult>>(fun id store -> strip store id)) |> ignore
 

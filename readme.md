@@ -17,6 +17,7 @@ These job endpoints are intended to be invoked by Cloud Scheduler through an aut
 
 [`viewer/`](viewer/) is a separate Cloud Run service for reading and searching the comics. It shows the newest
 strips first, can show one comic at a time, and searches the text and captions in the [search index](#search-index).
+A date picker starts the list at an earlier day, and `/calendar` shows how many strips each day of a month has.
 All words must match, also as part of a longer word. When nothing matches, one misread letter per longer word is allowed.
 
 It keeps the whole index in memory and reads it again when it is more than 10 minutes old. Images are served

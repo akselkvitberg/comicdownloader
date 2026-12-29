@@ -19,6 +19,8 @@ type Strip = {
     Slug: string
     Comic: string
     PublishedAt: DateTimeOffset
+    // The date where the reader is.
+    Day: DateOnly
     Images: Image list
     Captions: string list
     Text: string
@@ -47,6 +49,8 @@ type Entry = {
 // are hours apart.
 let private maxPartGap = TimeSpan.FromMinutes 5.0
 
+let private timeZone = TimeZoneInfo.FindSystemTimeZoneById "Europe/Oslo"
+
 let private toStrip (parts: Entry list) =
     let first = List.head parts
 
@@ -54,6 +58,7 @@ let private toStrip (parts: Entry list) =
       Slug = first.Slug
       Comic = first.Comic
       PublishedAt = first.DownloadedAt
+      Day = DateOnly.FromDateTime(TimeZoneInfo.ConvertTime(first.DownloadedAt, timeZone).DateTime)
       Images = parts |> List.map (fun part -> part.Image)
       Captions = parts |> List.choose (fun part -> part.Caption)
       Text = parts |> List.map (fun part -> part.Text) |> String.concat "\n" }
