@@ -1,12 +1,9 @@
 ﻿module comicdownloader.Download
 
 open System.Net.Http
-open System.Runtime.CompilerServices
 open System.Security.Cryptography
 open System
 open System.Threading.Tasks
-open SixLabors.ImageSharp
-open SixLabors.ImageSharp.PixelFormats
 open Microsoft.Extensions.Logging
 open Comics
 
@@ -24,13 +21,8 @@ let private getFileName (bytes: byte array) =
     DateTime.Now.ToString("yyyy.MM.dd") + extension
 
 let private getHash comicName (bytes: byte array) =
-    use image = Image.Load<Rgba32>(bytes)
-
-    let pixelBytes =
-        Array.create<byte> (image.Width * image.Height * Unsafe.SizeOf<Rgba32>()) 0uy
-
-    image.CopyPixelDataTo(pixelBytes)
-    MD5.HashData(pixelBytes) |> Convert.ToBase64String
+    use image = ImageDecoder.decode bytes
+    MD5.HashData(image.GetPixelSpan()) |> Convert.ToBase64String
 
 let private formatDownloadError comicName (exn: exn) =
     let message = $"Comic download failed for {comicName}: {exn.Message}"
