@@ -60,6 +60,16 @@ let private ocrCallTimeout = TimeSpan.FromSeconds 30.0
 let private maxOcrPerRun = 400
 let private ocrParallelism = 4
 
+// A comic is given up after this many failed attempts, but only in a run where another
+// comic could be read. Otherwise a long outage would give up on everything waiting.
+let private attemptsBeforeGivingUp = 5
+
+// When nothing in a run can be read, the job fails, and so alerts, if this many comics
+// failed at once or if one of them has now failed this many runs. A lone comic that
+// stays unreadable therefore alerts once, not on every run.
+let private errorsBeforeAlert = 5
+let private attemptsBeforeAlert = 3
+
 let private toDocument (image: ObjectStore.StoredImage) =
     let slug = image.Name.Split('/')[0]
 
@@ -77,6 +87,7 @@ let private toDocument (image: ObjectStore.StoredImage) =
         "caption", (image.Caption |> Option.map box |> Option.defaultValue null)
         "text", null
         "ocrStatus", box statusPending
+        "ocrAttempts", box 0
     ]
 
 let private addMissing (logger: ILogger) (settings: Settings) storageContext =
@@ -130,7 +141,7 @@ let private addMissing (logger: ILogger) (settings: Settings) storageContext =
 type private OcrOutcome =
     | Read
     | Rejected
-    | Errored of exn
+    | Errored of DocumentSnapshot * exn
     | OutOfTime
 
 let private readText (logger: ILogger) (settings: Settings) (storageContext: StorageContext.Context) (document: DocumentSnapshot) =
@@ -171,7 +182,37 @@ let private readText (logger: ILogger) (settings: Settings) (storageContext: Sto
         // Anything else may pass, so the comic stays pending for the next run.
         | exn ->
             logger.LogWarning(exn, "Could not read the text in {ObjectName}", [| box objectName |])
-            return Errored exn
+            return Errored(document, exn)
+    }
+
+// Counts the failed attempt on each comic and gives up on those that keep failing.
+// Returns the new attempt counts.
+let private recordErrors (logger: ILogger) (settings: Settings) othersWorked (documents: DocumentSnapshot list) =
+    task {
+        let batch = settings.Firestore.StartBatch()
+
+        let attempts =
+            documents
+            |> List.map (fun document ->
+                let attempts = document.GetValue<int>("ocrAttempts") + 1
+                let givenUp = othersWorked && attempts >= attemptsBeforeGivingUp
+
+                if givenUp then
+                    logger.LogWarning("Giving up on {ObjectName} after {AttemptCount} attempts", [| box (document.GetValue<string>("objectName")); box attempts |])
+
+                batch.Update(
+                    document.Reference,
+                    dict [
+                        "ocrAttempts", box attempts
+                        "ocrStatus", box (if givenUp then statusFailed else statusPending)
+                    ]
+                )
+                |> ignore
+
+                attempts)
+
+        let! _ = batch.CommitAsync()
+        return attempts
     }
 
 let private readPending (logger: ILogger) (settings: Settings) storageContext =
@@ -197,18 +238,21 @@ let private readPending (logger: ILogger) (settings: Settings) storageContext =
         let count predicate = outcomes |> Seq.filter predicate |> Seq.length
         let read = count (function Read -> true | _ -> false)
         let rejected = count (function Rejected -> true | _ -> false)
-        let errors = outcomes |> Seq.choose (function Errored exn -> Some exn | _ -> None) |> Seq.toList
+        let errors = outcomes |> Seq.choose (function Errored(document, exn) -> Some(document, exn) | _ -> None) |> Seq.toList
 
         logger.LogInformation(
             "Read the text of {ReadCount} comics; {RejectedCount} rejected, {ErrorCount} errors, {SkippedCount} left for lack of time",
             [| box read; box rejected; box errors.Length; box (count (function OutOfTime -> true | _ -> false)) |]
         )
 
-        // One bad comic is only a warning, but when nothing works the job should fail and alert.
         match errors with
-        | first :: _ when read = 0 && rejected = 0 ->
-            raise (InvalidOperationException($"Text could not be read from any of {errors.Length} comics: {first.Message}", first))
-        | _ -> ()
+        | [] -> ()
+        | (_, first) :: _ ->
+            let othersWorked = read > 0 || rejected > 0
+            let! attempts = recordErrors logger settings othersWorked (List.map fst errors)
+
+            if not othersWorked && (errors.Length >= errorsBeforeAlert || List.contains attemptsBeforeAlert attempts) then
+                raise (InvalidOperationException($"Text could not be read from any of {errors.Length} comics: {first.Message}", first))
     }
 
 let run (settings: Settings) (logger: ILogger) (storageContext: StorageContext.Context) =

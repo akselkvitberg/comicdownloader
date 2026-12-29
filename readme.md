@@ -120,7 +120,8 @@ The alert email and Telegram message are sent once, on the third failed run in a
 | `downloadedAt` | When the image was stored |
 | `caption` | Caption from the source, such as XKCD's alt text, or null |
 | `text` | Text that Cloud Vision read in the image, or null until it has been read |
-| `ocrStatus` | `pending`, `done` or `failed` (Vision cannot read the image) |
+| `ocrStatus` | `pending`, `done` or `failed` (Vision rejected the image, or reading it kept failing) |
+| `ocrAttempts` | How many times reading the text has failed |
 | `ocrAt` | When the text was read |
 
 The job runs 20 minutes after each download. It compares the bucket with the newest document in the index,
@@ -131,6 +132,10 @@ rest wait for the next one. To work through a backlog faster, start the job agai
 gcloud scheduler jobs run comicdownloader-index --location=europe-west1
 ```
 
-To read a comic's text again, set its `ocrStatus` back to `pending`.
+To read a comic's text again, set its `ocrStatus` back to `pending` and its `ocrAttempts` to `0`.
+
+A comic that cannot be read is tried again on later runs and marked `failed` after five attempts, as long as
+other comics can be read. The job itself only fails, and so alerts, when nothing in a run could be read and
+either five or more comics failed or one of them failed for the third time.
 
 Cloud Vision is free for the first 1,000 images each month, then costs $1.50 per 1,000.
