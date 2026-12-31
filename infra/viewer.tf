@@ -74,6 +74,17 @@ resource "google_cloud_run_v2_service" "viewer" {
     containers {
       image = var.viewer_image
 
+      # Extra CPU while starting, since every visit after a quiet period waits for it.
+      # With a resources block, cpu_idle has to be set to keep request-based billing.
+      resources {
+        limits = {
+          cpu    = "1000m"
+          memory = "512Mi"
+        }
+        cpu_idle          = true
+        startup_cpu_boost = true
+      }
+
       ports {
         container_port = 8080
       }

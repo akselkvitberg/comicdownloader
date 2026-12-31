@@ -1,10 +1,14 @@
 module comicviewer.Catalog
 
 open System
+open System.IO
+open System.Net
+open System.Threading.Tasks
+open Google
 open Google.Cloud.Firestore
+open Google.Cloud.Storage.V1
 
-// Reads the index that the downloader's /jobs/index job keeps in Firestore, and holds
-// all of it in memory. A few thousand comics fit easily, and Firestore has no text search.
+// Reads the index that the downloader's /jobs/index job keeps, and holds all of it in memory. A few thousand comics fit easily, and Firestore has no text search.
 
 type Image = {
     Id: string
@@ -107,16 +111,47 @@ let private toEntry (document: DocumentSnapshot) =
       Caption = optional "caption"
       Text = optional "text" |> Option.defaultValue "" }
 
-let load (firestore: FirestoreDb) =
+let private fromSnapshot (entry: CatalogSnapshot.Entry) =
+    { Image =
+        { Id = entry.Id
+          ObjectName = entry.ObjectName
+          ContentType = entry.ContentType }
+      Slug = entry.Slug
+      Comic = entry.Comic
+      DownloadedAt = entry.DownloadedAt
+      Caption = entry.Caption
+      Text = entry.Text |> Option.defaultValue "" }
+
+// None until the index job has written the file.
+let private tryLoadSnapshot (storage: StorageClient) (bucket: string) =
+    task {
+        try
+            use buffer = new MemoryStream()
+            let! _ = storage.DownloadObjectAsync(bucket, CatalogSnapshot.objectName, buffer)
+            buffer.Position <- 0L
+            return CatalogSnapshot.deserialize buffer |> Array.toList |> List.map fromSnapshot |> Some
+        with :? GoogleApiException as exn when exn.HttpStatusCode = HttpStatusCode.NotFound ->
+            return None
+    }
+
+let private loadDocuments (firestore: FirestoreDb) =
     task {
         let! snapshot = firestore.Collection("comics").GetSnapshotAsync()
 
-        return
-            snapshot.Documents
-            |> Seq.map toEntry
-            |> Seq.filter (fun entry -> not (Set.contains entry.Slug hidden))
-            |> Seq.toList
-            |> build
+        return snapshot.Documents |> Seq.map toEntry |> Seq.toList
+    }
+
+// Firestore is only connected to when it is needed, since that takes time as well.
+let load (storage: StorageClient) bucket (firestore: unit -> FirestoreDb) =
+    task {
+        let! snapshot = tryLoadSnapshot storage bucket
+
+        let! entries =
+            match snapshot with
+            | Some entries -> Task.FromResult entries
+            | None -> loadDocuments (firestore ())
+
+        return entries |> List.filter (fun entry -> not (Set.contains entry.Slug hidden)) |> build
     }
 
 // New comics arrive every few hours, so a short delay before they show is fine.
