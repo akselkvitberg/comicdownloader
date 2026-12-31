@@ -36,6 +36,27 @@ let store container path contentType (data: byte array) (context: StorageContext
     |> ignore
     true
 
+// The custom metadata of an object in the app bucket, or None when there is no such object.
+let loadMetadata objectName (context: StorageContext.Context) =
+    try
+        match context.StorageClient.GetObject(context.BucketName, objectName).Metadata with
+        | null -> Some Map.empty
+        | metadata -> metadata |> Seq.map (fun pair -> pair.Key, pair.Value) |> Map.ofSeq |> Some
+    with ex when StorageContext.isNotFound ex ->
+        None
+
+let storeWithMetadata objectName contentType (metadata: Map<string, string>) (data: byte array) (context: StorageContext.Context) =
+    let object =
+        Google.Apis.Storage.v1.Data.Object(
+            Bucket = context.BucketName,
+            Name = objectName,
+            ContentType = contentType,
+            Metadata = (metadata |> Map.toSeq |> dict)
+        )
+
+    use stream = new MemoryStream(data)
+    context.StorageClient.UploadObject(object, stream) |> ignore
+
 let private comicKey = "comic"
 let private captionKey = "caption"
 

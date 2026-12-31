@@ -3,6 +3,7 @@ module comicdownloader.ComicIndex
 open System
 open System.Collections.Generic
 open System.Diagnostics
+open System.Runtime.ExceptionServices
 open System.Text.RegularExpressions
 open System.Threading.Tasks
 open Google.Api.Gax.Grpc
@@ -303,11 +304,79 @@ let private readPending (logger: ILogger) (settings: Settings) (elapsed: Stopwat
                 raise (InvalidOperationException($"Text could not be read from any of {errors.Length} comics: {first.Message}", first))
     }
 
+let private countKey = "count"
+let private lastReadKey = "last-read"
+
+let private lastReadText (timestamps: Timestamp seq) =
+    timestamps
+    |> Seq.map (fun timestamp -> timestamp.ToDateTimeOffset())
+    |> Seq.sortDescending
+    |> Seq.tryHead
+    |> Option.map (fun time -> time.ToString "O")
+    |> Option.defaultValue ""
+
+let private fingerprint (count: int64) lastRead =
+    Map [ countKey, string count; lastReadKey, lastRead ]
+
+let private toSnapshotEntry (document: DocumentSnapshot) : CatalogSnapshot.Entry =
+    let optional (name: string) =
+        match document.TryGetValue<string>(name) with
+        | true, value when not (String.IsNullOrWhiteSpace value) -> Some value
+        | _ -> None
+
+    { Id = document.Id
+      ObjectName = document.GetValue<string>("objectName")
+      ContentType = document.GetValue<string>("contentType")
+      Slug = document.GetValue<string>("slug")
+      Comic = document.GetValue<string>("comic")
+      DownloadedAt = document.GetValue<Timestamp>("downloadedAt").ToDateTimeOffset()
+      Caption = optional "caption"
+      Text = optional "text" }
+
+// Writes the file that the viewer loads the index from. Building it reads every document,
+// so that is only done when the number of comics or the time a text was last read differs
+// from what the file was built from. Comparing with the file itself, and not with what
+// this run did, means that a run that failed before writing it is made up for by the next.
+let refreshSnapshot (logger: ILogger) (settings: Settings) (storageContext: StorageContext.Context) =
+    task {
+        let comics = settings.Firestore.Collection(comicsCollection)
+        let! count = comics.Count().GetSnapshotAsync()
+        let! latest = comics.OrderByDescending("ocrAt").Limit(1).GetSnapshotAsync()
+
+        let ocrTimes (documents: DocumentSnapshot seq) =
+            documents
+            |> Seq.choose (fun document ->
+                match document.TryGetValue<Timestamp>("ocrAt") with
+                | true, value -> Some value
+                | _ -> None)
+
+        let current = fingerprint (count.Count.GetValueOrDefault()) (lastReadText (ocrTimes latest.Documents))
+
+        if ObjectStore.loadMetadata CatalogSnapshot.objectName storageContext <> Some current then
+            let! all = comics.GetSnapshotAsync()
+            let data = all.Documents |> Seq.map toSnapshotEntry |> Seq.toArray |> CatalogSnapshot.serialize
+            let written = fingerprint (int64 all.Count) (lastReadText (ocrTimes all.Documents))
+            ObjectStore.storeWithMetadata CatalogSnapshot.objectName CatalogSnapshot.contentType written data storageContext
+            logger.LogInformation("Wrote {ComicCount} comics to the catalog file", [| box all.Count |])
+    }
+
 let run (settings: Settings) (logger: ILogger) (storageContext: StorageContext.Context) =
     task {
         let elapsed = Stopwatch.StartNew()
         do! addMissing logger settings storageContext
-        do! readPending logger settings elapsed comicsCollection storageContext.BucketName
+
+        // New comics must reach the viewer even when their text could not be read.
+        let! failure =
+            task {
+                try
+                    do! readPending logger settings elapsed comicsCollection storageContext.BucketName
+                    return None
+                with exn ->
+                    return Some(ExceptionDispatchInfo.Capture exn)
+            }
+
+        do! refreshSnapshot logger settings storageContext
+        failure |> Option.iter (fun failure -> failure.Throw())
 
         // Last, so that new comics never wait for the archive.
         match storageContext.CalvinAndHobbesBucketName with

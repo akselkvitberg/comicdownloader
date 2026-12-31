@@ -17,6 +17,7 @@
     <ContainerPort Include="8080" Type="tcp" />
   </ItemGroup>
   <ItemGroup>
+    <Compile Include="../CatalogSnapshot.fs" Link="CatalogSnapshot.fs" />
     <Compile Include="Search.fs" />
     <Compile Include="Cache.fs" />
     <Compile Include="Catalog.fs" />

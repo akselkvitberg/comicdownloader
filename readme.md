@@ -157,6 +157,10 @@ The comics that the viewer leaves out are not indexed. Instead, the `archive` co
 source bucket, with the object name as ID and the fields `slug` (`calvin` or `farside`), `objectName`, `text`, `ocrStatus`,
 `ocrAttempts` and `ocrAt`. New comics are read first, and the archives get what is left of each run.
 
+When the number of comics or the time of the last `ocrAt` has changed, the job also writes the whole `comics` collection to
+`index/catalog-v1.json` in the app bucket. The viewer starts from that one file instead of reading every document, and
+only reads Firestore when the file does not exist. After editing documents by hand, delete the file and run the job again.
+
 The job runs 20 minutes after each download. It compares the bucket with the newest document in the index,
 so an empty index is filled with every comic already stored. It reads at most 400 images per collection and run, and the
 rest wait for the next one. To work through a backlog faster, start the job again after each run finishes:

@@ -45,6 +45,7 @@
     <Compile Include="ComicDownloaders.fs" />
     <Compile Include="Download.fs" />
     <Compile Include="TimedDownload.fs" />
+    <Compile Include="CatalogSnapshot.fs" />
     <Compile Include="ComicIndex.fs" />
     <Compile Include="Program.fs" />
     <None Include="OneDriveAccessToken.fsx" />

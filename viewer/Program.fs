@@ -200,8 +200,8 @@ let main args =
     builder.Services.AddSingleton<FirestoreDb>(fun _ -> FirestoreDb.Create projectId) |> ignore
 
     builder.Services.AddSingleton<Cache<Catalog.Catalog>>(fun (services: IServiceProvider) ->
-        let firestore = services.GetRequiredService<FirestoreDb>()
-        Cache((fun () -> Catalog.load firestore), Catalog.maxAge))
+        let storage = services.GetRequiredService<StorageClient>()
+        Cache((fun () -> Catalog.load storage bucket services.GetRequiredService<FirestoreDb>), Catalog.maxAge))
     |> ignore
 
     builder.Services.AddSingleton<Cache<Archive.Archive>>(fun (services: IServiceProvider) ->
